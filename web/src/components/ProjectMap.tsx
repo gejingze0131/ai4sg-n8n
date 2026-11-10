@@ -9,6 +9,8 @@ import { DOMAIN_COLOR, DOMAIN_ORDER, DOMAIN_TAGS, EVIDENCE_LABEL, STAGE, compact
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 
 const POINT_ZOOM = 5.5;
+// time to move the pointer from a mark onto its panel before the panel goes
+const HIDE_DELAY_MS = 300;
 const HOME = { center: [97, 14] as [number, number], zoom: 3.1 };
 const STYLE_URL = process.env.NEXT_PUBLIC_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/positron";
 
@@ -40,11 +42,10 @@ function el(tag: string, cls: string, text?: string) {
 }
 
 // popups are built from DOM nodes: names come from the data and are never treated as HTML
-function pointPopup(it: Item, full: boolean) {
+function pointPopup(it: Item) {
   const root = el("div", "");
   root.append(el("div", "note", `${it.code}${it.tool_name ? ` · ${it.tool_name}` : ""}`), el("div", "font-semibold", it.name));
   root.append(el("div", "text-ink-2", [it.place, it.admin1 && it.admin1 !== it.place ? it.admin1 : "", it.country].filter(Boolean).join(", ")));
-  if (!full) return root;
   const chips = el("div", "chips mt-1.5");
   for (const d of it.domain_tags ?? []) chips.append(el("span", `chip d-${d}`, DOMAIN_TAGS[d] ?? d));
   chips.append(el("span", "chip", STAGE[it.stage] ?? it.stage), el("span", "chip", EVIDENCE_LABEL[it.evidence_type] ?? "No evidence"));
@@ -135,6 +136,7 @@ export default function ProjectMap({ query }: { query: string }) {
   useEffect(() => {
     let cancelled = false;
     let tileErrors = 0, tilesOk = false, switched = false;
+    let detach = () => {};
 
     function addLayers(m: maplibregl.Map) {
       try { m.setProjection({ type: projectionRef.current }); } catch { /* the base style decides */ }
@@ -161,8 +163,34 @@ export default function ProjectMap({ query }: { query: string }) {
       const m = new maplibregl.Map({ container: node.current, style, center: HOME.center, zoom: HOME.zoom, minZoom: 1, maxZoom: 13, cooperativeGestures: true, attributionControl: { compact: true } });
       map.current = m;
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-      popup.current = new maplibregl.Popup({ closeButton: true, closeOnClick: false, maxWidth: "300px", offset: 10 });
-      popup.current.on("close", () => { pinned.current = false; });
+      // Hovering a mark shows its panel, which stays while the pointer is on it. A click on the mark or the panel pins it;
+      // a pinned panel closes on its ×, Escape, or a click outside it.
+      const pop = new maplibregl.Popup({ closeButton: true, closeOnClick: false, focusAfterOpen: false, maxWidth: "300px", offset: 10 });
+      popup.current = pop;
+      let shownItem: Item | null = null;
+      let overPanel = false;
+      let hideTimer: ReturnType<typeof setTimeout> | undefined;
+      const cancelHide = () => { clearTimeout(hideTimer); hideTimer = undefined; };
+      const hideSoon = () => {
+        cancelHide();
+        if (!pinned.current) hideTimer = setTimeout(() => { if (!pinned.current && !overPanel) pop.remove(); }, HIDE_DELAY_MS);
+      };
+      pop.on("close", () => { pinned.current = false; shownItem = null; overPanel = false; cancelHide(); });
+      // each opening builds a new panel element
+      pop.on("open", () => {
+        const box = pop.getElement();
+        box.addEventListener("mouseenter", () => { overPanel = true; cancelHide(); });
+        box.addEventListener("mouseleave", () => { overPanel = false; hideSoon(); });
+        box.addEventListener("pointerdown", () => { pinned.current = true; cancelHide(); });
+      });
+      const onDocDown = (ev: PointerEvent) => {
+        // clicks on the map itself are handled by its click handler, so a drag to pan keeps the panel
+        if (pinned.current && !m.getContainer().contains(ev.target as Node)) pop.remove();
+      };
+      const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape" && pop.isOpen()) pop.remove(); };
+      document.addEventListener("pointerdown", onDocDown);
+      document.addEventListener("keydown", onKey);
+      detach = () => { cancelHide(); document.removeEventListener("pointerdown", onDocDown); document.removeEventListener("keydown", onKey); };
 
       m.on("style.load", () => { addLayers(m); load(); });
       m.on("error", async (e: any) => {
@@ -172,27 +200,33 @@ export default function ProjectMap({ query }: { query: string }) {
       });
       m.on("sourcedata", (e) => { if (e.sourceId !== "marks" && e.isSourceLoaded && e.tile) tilesOk = true; });
 
-      const show = (e: maplibregl.MapLayerMouseEvent, full: boolean) => {
+      const show = (e: maplibregl.MapLayerMouseEvent, pin: boolean) => {
         const f = e.features?.[0];
         if (!f) return;
         const it = data.current.items[f.properties!.i];
         if (!it) return;
+        cancelHide();
+        if (pin) pinned.current = true;
+        if (it === shownItem && pop.isOpen()) return;
+        shownItem = it;
         const content = data.current.mode === "cluster"
-          ? clusterPopup(it, () => { pinned.current = false; popup.current?.remove(); m.easeTo({ center: [it.lon, it.lat], zoom: POINT_ZOOM + 0.6 }); })
-          : pointPopup(it, full);
-        popup.current!.setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number]).setDOMContent(content).addTo(m);
+          ? clusterPopup(it, () => { pop.remove(); m.easeTo({ center: [it.lon, it.lat], zoom: POINT_ZOOM + 0.6 }); })
+          : pointPopup(it);
+        pop.setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number]).setDOMContent(content);
+        // addTo on an open panel would close it first, which also unpins it
+        if (!pop.isOpen()) pop.addTo(m);
       };
       m.on("mouseenter", "marks", () => { m.getCanvas().style.cursor = "pointer"; });
-      m.on("mousemove", "marks", (e) => { if (!pinned.current) show(e, data.current.mode === "cluster"); });
-      m.on("mouseleave", "marks", () => { m.getCanvas().style.cursor = ""; if (!pinned.current) popup.current?.remove(); });
-      m.on("click", "marks", (e) => { pinned.current = true; show(e, true); });
-      m.on("click", (e) => { if (!m.queryRenderedFeatures(e.point, { layers: ["marks"] }).length) { pinned.current = false; popup.current?.remove(); } });
+      m.on("mousemove", "marks", (e) => { if (!pinned.current && !overPanel) show(e, false); });
+      m.on("mouseleave", "marks", () => { m.getCanvas().style.cursor = ""; hideSoon(); });
+      m.on("click", "marks", (e) => show(e, true));
+      m.on("click", (e) => { if (!m.queryRenderedFeatures(e.point, { layers: ["marks"] }).length) pop.remove(); });
 
       let lastBand = m.getZoom() >= POINT_ZOOM;
-      m.on("zoomend", () => { const band = m.getZoom() >= POINT_ZOOM; if (band !== lastBand) { lastBand = band; pinned.current = false; popup.current?.remove(); load(); } });
+      m.on("zoomend", () => { const band = m.getZoom() >= POINT_ZOOM; if (band !== lastBand) { lastBand = band; pop.remove(); load(); } });
     })();
 
-    return () => { cancelled = true; map.current?.remove(); map.current = null; };
+    return () => { cancelled = true; detach(); map.current?.remove(); map.current = null; };
   }, [load]);
 
   useEffect(() => { queryRef.current = query; if (map.current) load(); }, [query, load]);

@@ -134,6 +134,8 @@
 
   .orig { font-family: "Noto Sans Bengali Variable", "Noto Sans Devanagari Variable", "Noto Sans Thai Variable", var(--font-sans); }
 
+  /* above the legend and the other cards laid over the map */
+  .maplibregl-popup { z-index: 3; }
   .maplibregl-popup-content { padding: 12px 14px; border-radius: 10px; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; max-width: 300px; }
   .maplibregl-popup-close-button { font-size: 18px; padding: 0 6px; }
 }
