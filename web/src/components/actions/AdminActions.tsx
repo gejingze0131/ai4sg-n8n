@@ -34,6 +34,13 @@ function RunFunnel({ counts }: { counts: any }) {
 
 export function JobsTable({ mine }: { mine?: boolean }) {
   const [jobs, setJobs] = useState<any[] | null>(null);
+  const [reload, setReload] = useState(0);
+  const [msg, setMsg] = useState("");
+  const release = async (j: any) => {
+    if (!confirm(`Mark this ${(JOB_TYPE[j.type] ?? "job").toLowerCase()} as ended? Do this only if it is no longer running, for example after n8n was restarted. It does not stop anything still running in n8n.`)) return;
+    try { await send("POST", `/api/admin/jobs/${j.id}/release`); setMsg(""); setReload((n) => n + 1); }
+    catch (e) { setMsg((e as Error).message); }
+  };
   useEffect(() => {
     let stop = false;
     let t: ReturnType<typeof setTimeout>;
@@ -45,11 +52,13 @@ export function JobsTable({ mine }: { mine?: boolean }) {
     };
     tick();
     return () => { stop = true; clearTimeout(t); };
-  }, [mine]);
+  }, [mine, reload]);
   if (!jobs) return <p className="note">Loading…</p>;
   if (!jobs.length) return <p className="na">Nothing yet.</p>;
   return (
-    <div className="tbl-wrap card">
+    <div>
+      {msg && <p className="note text-bad mb-1.5" role="alert">{msg}</p>}
+      <div className="tbl-wrap card">
       <table className="qt min-w-[760px]">
         <thead><tr><th>Requested</th><th>Type</th><th>What</th>{!mine && <th>By</th>}<th>Status</th><th>Finished</th></tr></thead>
         <tbody>
@@ -59,12 +68,13 @@ export function JobsTable({ mine }: { mine?: boolean }) {
               <td>{JOB_TYPE[j.type] ?? j.type}</td>
               <td>{jobSummary(j)}{j.run_id && <div><Link href={`/runs/${j.run_id}`}>Run {j.run_id}</Link></div>}<RunFunnel counts={j.run_counts ?? j.result?.counts} />{j.error && <div className="note text-bad">{j.error}</div>}</td>
               {!mine && <td>{j.requester_name}</td>}
-              <td><span className={`ver ${STATUS[j.status]}`}>{j.status}</span></td>
+              <td className="whitespace-nowrap"><span className={`ver ${STATUS[j.status]}`}>{j.status}</span>{!mine && (j.status === "queued" || j.status === "running") && <button className="btn !py-0.5 !text-[13px] ml-2" onClick={() => release(j)}>Mark as ended</button>}</td>
               <td className="whitespace-nowrap">{fmtDateTime(j.finished_at)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -97,7 +107,7 @@ export function RunForm({ busy }: { busy: boolean }) {
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 max-w-[720px]">
-      {busy && <div className="banner banner-warn !my-0">A run is in progress. Only one run can go at a time.</div>}
+      {busy && <div className="banner banner-warn !my-0">A run is in progress. Only one run can go at a time. If it is no longer running, for example because n8n was restarted, mark it as ended under <Link href="/admin">Jobs</Link>.</div>}
       <fieldset><legend className="text-[14px] font-medium mb-1">Domain</legend><div className="flex flex-wrap gap-x-4 gap-y-1">{RUN_FORM.domains.map(([v, l]) => <label key={v} className="inline-flex gap-1.5 items-center text-[14px]"><input type="radio" name="domain" checked={s.domain === v} onChange={() => set("domain", v)} />{l}</label>)}</div><p className="note mt-1">Choosing a domain applies that domain's rules from the experts' skill files.</p></fieldset>
       <CheckGroup legend="Countries" options={RUN_FORM.countries.map((c) => [c, c])} value={s.countries} onChange={(v) => set("countries", v)} />
       <label className="field">Other countries<input className="input" placeholder="Optional, e.g. Vietnam, Nepal" value={s.other_countries} onChange={(e) => set("other_countries", e.target.value)} /></label>

@@ -21,7 +21,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
   "reviews": { POST: "expert" }, "analyse": { POST: "expert" }, "projects/move": { POST: "expert" }, "projects/detach": { POST: "expert" }, "projects/merge": { POST: "expert" },
   "sources/[id]/files/[name]": { GET: "expert" }, "jobs": { GET: "expert" }, "jobs/[id]": { GET: "expert" },
   "runs/[id]": { GET: "admin" }, "admin/runs": { POST: "admin" }, "admin/rescreen": { POST: "admin" }, "admin/organise": { POST: "admin" }, "admin/runs/[id]/forget": { GET: "admin", POST: "admin" },
-  "admin/users": { GET: "admin" }, "admin/users/[id]": { PATCH: "admin" }, "admin/audit-log": { GET: "admin" },
+  "admin/jobs/[id]/release": { POST: "admin" }, "admin/users": { GET: "admin" }, "admin/users/[id]": { PATCH: "admin" }, "admin/audit-log": { GET: "admin" },
 };
 
 describe("API routes", () => {

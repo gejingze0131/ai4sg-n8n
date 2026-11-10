@@ -79,10 +79,13 @@ export async function updateJobFromPipeline(id: string, u: { status: "running" |
 
 // When a report from the pipeline never arrives: the database says whether the work happened, and a job cannot wait for ever.
 const LIMIT_MIN: Record<string, number> = { run: 480, analyse: 240, rescreen: 240, organise: 240, resummarise: 120, forget_run: 30 };
+// a run writes its row within seconds of starting
+const RUN_ROW_GRACE_MIN = 5;
 
 export async function reconcileJobs() {
   const open = await w<JobRow>(`SELECT * FROM web.jobs WHERE status IN ('queued', 'running')`);
   for (const j of open) {
+    const age = (Date.now() - new Date(j.created_at).getTime()) / 60000;
     if (j.type === "analyse") {
       const ids: number[] = j.params?.source_ids ?? [];
       const [r] = await w<{ n: number }>(`SELECT count(*)::int AS n FROM api.source_cards WHERE id = ANY($1::bigint[]) AND extraction_id IS NOT NULL AND analysed_at >= $2`, [ids, j.created_at]);
@@ -91,10 +94,20 @@ export async function reconcileJobs() {
     if (j.type === "run") {
       const [r] = await w<{ id: string; finished_at: string | null; counts: unknown }>(`SELECT id, finished_at, counts FROM api.run_cards WHERE job_id = $1 ORDER BY id DESC LIMIT 1`, [j.id]);
       if (r?.finished_at) { await updateJobFromPipeline(j.id, { status: "done", result: { run_id: Number(r.id), counts: r.counts, by: "database check" } }); continue; }
+      if (!r && age > RUN_ROW_GRACE_MIN) { await failJob(j.id, "The run no longer exists: it was taken out, or it never started."); continue; }
     }
-    const age = (Date.now() - new Date(j.created_at).getTime()) / 60000;
     if (age > (LIMIT_MIN[j.type] ?? 240)) await failJob(j.id, "No report from the pipeline within the expected time. Check the n8n executions list.");
   }
+}
+
+// An administrator ends a job whose work has died. It stops nothing in the pipeline; a late report cannot reopen the job.
+export async function releaseJob(id: string, v: NonNullable<Viewer>, ip: string) {
+  return tx(async (c) => {
+    const job = (await c.query<JobRow>(`UPDATE web.jobs SET status = 'failed', finished_at = now(), error = $2 WHERE id = $1 AND status IN ('queued', 'running') RETURNING *`, [id, `Marked as ended by ${v.name}.`])).rows[0];
+    if (!job) throw new HttpError(409, "This job has already ended, or does not exist.");
+    await audit(v, { action: "job.release", targetType: "job", targetId: id, after: { type: job.type }, ip }, c);
+    return job;
+  });
 }
 
 const JOB_SELECT = `SELECT j.*, r.id AS run_id, r.counts AS run_counts FROM web.jobs j LEFT JOIN api.run_cards r ON r.job_id = j.id::text`;

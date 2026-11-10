@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import fs from "node:fs";
+import pg from "pg";
 
 // The acceptance list of handoff.md section 11, walked through as the three kinds of user.
 const env = Object.fromEntries(fs.readFileSync(".env.local", "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
@@ -181,4 +182,41 @@ test("an administrator runs the pipeline and manages users", async ({ page }) =>
   await expect(page.getByText(new RegExp(`Run ${victim.id} taken out`))).toBeVisible();
   expect((await (await r.get("/api/runs")).json()).items.some((x: any) => String(x.id) === String(victim.id))).toBe(false);
   expect((await r.get(`/api/admin/runs/${victim.id}/forget`)).status()).toBe(404);
+});
+
+test("a run whose pipeline died does not block new runs", async ({ page }) => {
+  await login(page, env.ADMIN_EMAIL, env.ADMIN_INITIAL_PASSWORD);
+  page.on("dialog", (d) => d.accept());
+  const db = new pg.Client({ connectionString: env.DATABASE_URL_RW });
+  await db.connect();
+  const dead = (age: string) => db.query(`INSERT INTO web.jobs (type, params, status, requester_name, started_at, created_at) VALUES ('run', '{"domain":"education","countries":["India"],"max_searches":1}', 'running', 'E2E', now(), now() - interval '${age}') RETURNING id`);
+  try {
+    // n8n restarted: nothing tells the site, so an administrator ends the job
+    const fresh = (await dead("1 minute")).rows[0].id;
+    await page.goto("/admin/run");
+    await expect(page.getByText(/A run is in progress/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start run" })).toBeDisabled();
+    await page.goto("/admin");
+    await page.getByRole("button", { name: "Mark as ended" }).first().click();
+    await expect(page.getByRole("button", { name: "Mark as ended" })).toHaveCount(0);
+    expect((await db.query("SELECT status FROM web.jobs WHERE id = $1", [fresh])).rows[0].status).toBe("failed");
+    expect((await db.query("SELECT count(*)::int AS n FROM web.audit_log WHERE action = 'job.release' AND target_id = $1", [fresh])).rows[0].n).toBe(1);
+    await page.goto("/admin/run");
+    await expect(page.getByText(/A run is in progress/)).toHaveCount(0);
+    expect((await post(page.request, `/api/admin/jobs/${fresh}/release`, {})).status()).toBe(409);
+
+    // the run was taken out: the site notices by itself
+    const gone = (await dead("10 minutes")).rows[0].id;
+    await page.goto("/admin/run");
+    await expect(page.getByText(/A run is in progress/)).toHaveCount(0);
+    const row = (await db.query("SELECT status, error FROM web.jobs WHERE id = $1", [gone])).rows[0];
+    expect(row.status).toBe("failed");
+    expect(row.error).toContain("no longer exists");
+  } finally {
+    await db.end();
+  }
+});
+
+test("only an administrator can end a job", async ({ request }) => {
+  expect((await post(request, "/api/admin/jobs/00000000-0000-0000-0000-000000000000/release", {})).status()).toBe(403);
 });
