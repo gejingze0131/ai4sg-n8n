@@ -2,11 +2,14 @@
 # Based on the official n8n-io/n8n-hosting "withPostgres" example (n8n 2.x, external task runners).
 #   docker compose up -d                 -> website + n8n + Postgres + task runner
 #   docker compose --profile bi up -d    -> additionally starts Metabase for ad-hoc BI on the ai4sg DB
+#   on a server, COMPOSE_PROFILES=server in .env -> additionally Caddy: HTTPS for the website at PUBLIC_URL
 
 volumes:
   db_storage:
   n8n_storage:
   metabase_storage:
+  caddy_data:
+  caddy_config:
 
 services:
   postgres:
@@ -58,6 +61,8 @@ services:
       - TZ=${GENERIC_TIMEZONE}
       - N8N_DIAGNOSTICS_ENABLED=false
       - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
+      - N8N_TEMPLATES_ENABLED=false
       # Keep 14 days of execution history, then prune
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=336
@@ -158,3 +163,22 @@ services:
       - metabase_storage:/metabase-data
     depends_on:
       - postgres
+
+  # On a server: the only service open to the internet. Gets and renews the HTTPS certificate for
+  # PUBLIC_URL (https://host, no path) and passes requests to the website; n8n stays private.
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: ['server']
+    restart: unless-stopped
+    environment:
+      - PUBLIC_URL=${PUBLIC_URL}
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web

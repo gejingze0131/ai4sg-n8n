@@ -1,0 +1,6 @@
+# HTTPS in front of the website on a server (docker compose service "caddy", profile "server").
+# PUBLIC_URL in .env is the site address, e.g. https://ai4sg.203-0-113-7.sslip.io
+{$PUBLIC_URL} {
+	encode zstd gzip
+	reverse_proxy web:3001
+}
