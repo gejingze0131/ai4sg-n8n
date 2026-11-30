@@ -4,6 +4,8 @@
 //                           sources lightly, follows citations one level, and returns ALL qualifying candidates.
 //   POST /collect           download what a reader or auditor needs for one source (the page or PDF, the full-text PDF,
 //                           appendices, related reports; never datasets) into /library/<source id>/ and extract the text.
+//   POST /library/<id>/upload   a document a reviewer found by hand and uploaded on the website (raw body); it joins the
+//                           source's files, and the source's text is written again with it first.
 //   GET  /library/<id>/text | /manifest | /file/<name>     what the extraction step and the audit page read.
 // Every search keeps its own folder under /runs (./codex-runs on the host): the Search Skill as AGENTS.md, the task,
 // the academic hits, Codex's full event log, its notes and downloads, and the final answer.
@@ -26,7 +28,7 @@ const MAX_PARALLEL = Math.max(1, Number(process.env.CODEX_MAX_PARALLEL || 3));
 const TIMEOUT_MIN = Math.max(1, Number(process.env.CODEX_TIMEOUT_MIN || 20));
 const ACADEMIC_LIMIT = Math.max(5, Number(process.env.ACADEMIC_LIMIT_PER_DB || 50));
 const CASCADE_MAX = Math.max(0, Number(process.env.CASCADE_MAX_PER_TASK || 10));
-const MAX_FILE_MB = Math.max(1, Number(process.env.COLLECT_MAX_FILE_MB || 40));
+const MAX_FILE_MB = Math.max(1, Number(process.env.COLLECT_MAX_FILE_MB || 100));
 const SOURCE_TYPES = ['news', 'journal', 'open_source', 'gov_website', 'gov_report', 'conference_report', 'ngo_report', 'other'];
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
 
@@ -368,7 +370,7 @@ async function runTask(t) {
 // ---------- collecting a source's files into the library ----------
 const DATA_EXT = /\.(csv|tsv|xlsx?|xlsm|ods|json|xml|zip|gz|tgz|tar|7z|rar|dta|sav|sas7bdat|rds|rdata|parquet|feather|h5|hdf5|npz|npy|mat|shp|geojson|kml|ipynb|py|r|do)(\?|#|$)/i;
 const DATA_TYPE = /(csv|spreadsheet|excel|zip|x-tar|gzip|json|x-7z|rar|octet-stream-data)/i;
-const ORDER = { full_text: 0, main: 1, appendix: 2, related_report: 3, abstract: 4 };
+const ORDER = { upload: 0, full_text: 1, main: 2, appendix: 3, related_report: 4, abstract: 5 };
 // bot checks, cookie walls and redirect stubs that come back instead of the page: never count them as the source's text
 const BLOCKED = /(checking your browser|client challenge|just a moment|verify (that )?you are (a )?human|are you a robot|captcha|access denied|enable javascript|please enable cookies|cookies? (are )?(disabled|required)|^\s*redirecting|unusual traffic|request (was )?blocked|403 forbidden|page not found)/i;
 const FULL_CHARS = 3000;   // less than this is an abstract or a stub, not the full text
@@ -380,6 +382,11 @@ function unusable(text) {
   return '';
 }
 const ACADEMIC_URL = /(doi\.org\/10\.|ncbi\.nlm\.nih\.gov\/(pmc|pubmed)|pubmed\.ncbi|europepmc\.org|PMC\d{4,})/i;
+// "fetch failed" alone does not say why: keep the cause (CERT_HAS_EXPIRED, ENOTFOUND, UND_ERR_CONNECT_TIMEOUT, ...)
+function errText(e) {
+  const m = String(e?.message || e), c = e?.cause?.code || e?.cause?.name || '';
+  return (c && !m.includes(c) ? `${m} (${c})` : m).slice(0, 200);
+}
 
 async function fetchCapped(url) {
   const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60000),
@@ -401,11 +408,34 @@ function toText(cmd, args) {
     let out = ''; p.stdout.on('data', d => { out += d; }); p.on('close', () => resolve(out)); p.on('error', () => resolve(''));
   });
 }
+// the text of one stored file (html2text.py also reads .mhtml, Safari .webarchive, .docx and JATS .xml)
+function fileText(dir, name) {
+  const p = path.join(dir, name), ext = name.split('.').pop().toLowerCase();
+  if (ext === 'pdf') return toText('pdftotext', ['-enc', 'UTF-8', p, '-']);
+  if (ext === 'txt') return readFile(p, 'utf8').catch(() => '');
+  return toText(PYTHON, [path.join(TOOLS, 'html2text.py'), p]);
+}
+// the source's text: an uploaded document first, then the full text, the page itself, appendices, related reports, the abstract
+function assemble(files) {
+  const rank = (f) => f.kind === 'upload' && f.part === 'extra' ? ORDER.appendix : ORDER[f.kind];   // an uploaded annex counts as an appendix
+  const withText = files.filter(f => f.text && f.text.trim().length > 0).sort((a, b) => rank(a) - rank(b));
+  const label = (f) => f.kind === 'upload' ? `uploaded file: ${f.original_name || f.name}` : `${f.kind.replace('_', ' ')}: ${f.final_url || f.url}`;
+  const text = withText.map(f => (withText.length > 1 ? `[${label(f)}]\n` : '') + f.text.trim()).join('\n\n');
+  const full = withText.some(f => f.kind !== 'related_report' && f.kind !== 'abstract' && f.text.trim().length >= FULL_CHARS);
+  return { text, text_level: full ? 'full' : text.trim().length >= 300 ? 'abstract' : 'none' };
+}
+async function oldManifest(dir) {
+  try { const m = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8')); return m && Array.isArray(m.files) ? m : { files: [] }; }
+  catch { return { files: [] }; }
+}
 async function collect(job) {
   const id = String(job.id);
   if (!/^\d+$/.test(id)) throw new Error('id must be a number');
   const dir = path.join(LIBRARY, id);
   await mkdir(dir, { recursive: true });
+  // documents uploaded by hand stay, whatever the download brings
+  const uploads = (await oldManifest(dir)).files.filter(f => f.kind === 'upload' && f.name);
+  for (const f of uploads) if (!f.superseded) f.text = await fileText(dir, f.name);
   // papers: ask Europe PMC and OpenAlex where the open-access full text is (publisher pages often answer scripts with a bot check)
   let resolved = null;
   if (job.doi || ACADEMIC_URL.test(job.url || '')) {
@@ -414,10 +444,10 @@ async function collect(job) {
   }
   const wanted = [...(resolved?.full_text || []).map(f => ({ ...f, kind: 'full_text' })), ...(Array.isArray(job.files) ? job.files : []),
                   { url: job.url, kind: 'main' }]
-    .filter(f => /^https?:\/\//.test(f?.url || '') && ORDER[f.kind] !== undefined)
+    .filter(f => /^https?:\/\//.test(f?.url || '') && ORDER[f.kind] !== undefined && f.kind !== 'upload')
     .sort((x, y) => ORDER[x.kind] - ORDER[y.kind]);
   const seen = new Set(), files = [];
-  let haveFull = false;
+  let haveFull = uploads.some(f => f.text && f.text.trim().length >= FULL_CHARS);
   for (const f of wanted.slice(0, 10)) {
     if (seen.has(f.url)) continue; seen.add(f.url);
     if (f.kind === 'full_text' && haveFull) continue;   // one good full text is enough
@@ -445,7 +475,7 @@ async function collect(job) {
       rec.text_chars = text.trim().length;
       rec.text = text;
       if (f.kind !== 'related_report' && rec.text_chars >= FULL_CHARS) haveFull = true;
-    } catch (e) { rec.error = String(e.message || e).slice(0, 200); }
+    } catch (e) { rec.error = errText(e); }
   }
   // nothing readable beyond a stub: keep the abstract from the database so the source can still be screened
   const got = files.filter(f => f.text).reduce((n, f) => n + f.text_chars, 0);
@@ -456,11 +486,9 @@ async function collect(job) {
     await writeFile(path.join(dir, rec.name), text);
     files.push(rec);
   }
-  // full text first, then the page itself, then appendices and related reports, then the abstract
-  const withText = files.filter(f => f.text && f.text.trim().length > 0).sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
-  const text = withText.map(f => (withText.length > 1 ? `[${f.kind.replace('_', ' ')}: ${f.final_url || f.url}]\n` : '') + f.text.trim()).join('\n\n');
+  files.push(...uploads);
+  const { text, text_level } = assemble(files);
   await writeFile(path.join(dir, 'text.txt'), text);
-  const text_level = haveFull ? 'full' : text.trim().length >= 300 ? 'abstract' : 'none';
   const manifest = { id: Number(id), url: job.url, collected_at: new Date().toISOString(), text_chars: text.length, text_level,
                      resolved: resolved ? { doi: resolved.doi, pmcid: resolved.pmcid, errors: resolved.errors } : undefined,
                      files: files.map(({ text, ...f }) => f) };
@@ -468,13 +496,83 @@ async function collect(job) {
   return { ok: text_level !== 'none', ...manifest };
 }
 
+// ---------- a document a reviewer found by hand ----------
+// part "main": the source itself (replaces an earlier uploaded main document, which stays in the folder, unused);
+// part "extra": an appendix or a related report, added to what is there. Files are never deleted.
+class UserError extends Error {}
+const UPLOAD_EXT = { pdf: 'pdf', html: 'html', htm: 'html', xhtml: 'html', mhtml: 'mhtml', mht: 'mhtml', webarchive: 'webarchive', docx: 'docx', txt: 'txt', text: 'txt', md: 'txt' };
+const UPLOAD_HELP = 'Upload a PDF, a saved web page (.html, .mhtml or Safari .webarchive), a Word file (.docx) or a text file (.txt).';
+function uploadType(name, buf) {
+  const head = buf.subarray(0, 512).toString('latin1');
+  if (head.startsWith('%PDF-')) return 'pdf';
+  if (head.startsWith('bplist00')) return 'webarchive';
+  const ext = UPLOAD_EXT[(String(name).toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1]];
+  if (ext === 'docx') return head.startsWith('PK') ? 'docx' : '';
+  if (ext === 'pdf' || ext === 'webarchive') return '';   // the name says so, the content does not
+  if (ext) return ext;
+  if (/^\s*(<!doctype html|<html)/i.test(head)) return 'html';
+  if (/^MIME-Version:/im.test(head)) return 'mhtml';
+  return '';
+}
+const locks = new Map();   // one change at a time per source folder
+function oneAtATime(id, fn) {
+  const run = (locks.get(id) || Promise.resolve()).catch(() => {}).then(fn);
+  locks.set(id, run);
+  run.finally(() => { if (locks.get(id) === run) locks.delete(id); }).catch(() => {});
+  return run;
+}
+async function upload(id, buf, { name, part, by, url }) {
+  const type = uploadType(name, buf);
+  if (!type) throw new UserError(`This kind of file cannot be read. ${UPLOAD_HELP}`);
+  const dir = path.join(LIBRARY, id);
+  await mkdir(dir, { recursive: true });
+  const old = await oldManifest(dir);
+  const files = old.files.map(({ text, ...f }) => f);
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  if (files.some(f => f.sha256 === sha256 && f.name && !f.superseded)) throw new UserError('This file is already among the source\'s files.');
+  let n = files.length + 1;
+  while (files.some(f => String(f.name || '').startsWith(`${n}-`))) n++;
+  const fname = `${n}-upload.${type}`, tmp = path.join(dir, `.tmp-${fname}`);
+  await writeFile(tmp, buf);
+  const text = (await fileText(dir, `.tmp-${fname}`)).trim();
+  const why = unusable(text) || (text.length < 300 ? `only ${text.length} characters of text` : '');
+  if (why) {
+    await rm(tmp, { force: true });
+    const tip = type === 'pdf' ? ' A scanned PDF has no text layer: look for a PDF whose text can be selected, or save the web page instead.'
+      : type === 'txt' || type === 'docx' ? '' : ' If the page shows its text only after it has loaded, save it once it is fully shown (Chrome: "Webpage, Single File"), or print it to PDF.';
+    throw new UserError(`No usable text in this file (${why}).${tip}`);
+  }
+  await rename(tmp, path.join(dir, fname));
+  const now = new Date().toISOString();
+  if (part === 'main') for (const f of files) if (f.kind === 'upload' && f.part !== 'extra' && !f.superseded) f.superseded = now;
+  const rec = { kind: 'upload', part, name: fname, original_name: String(name || fname).replace(/[\u0000-\u001f]/g, '').slice(0, 200), content_type: type,
+                bytes: buf.length, sha256, text_chars: text.length, uploaded_by: String(by || '').slice(0, 100), uploaded_at: now };
+  files.push(rec);
+  // every stored file still in use is read again, so the text keeps the same order as after a download
+  for (const f of files) if (f.name && !f.superseded && !f.skipped && !f.error) f.text = f === rec ? text : await fileText(dir, f.name);
+  const { text: all, text_level } = assemble(files);
+  await writeFile(path.join(dir, 'text.txt'), all);
+  const manifest = { ...old, id: Number(id), url: old.url || url || '', uploaded_at: now, text_chars: all.length, text_level, files: files.map(({ text: _t, ...f }) => f) };
+  await writeFile(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  return { ok: true, ...manifest, added: manifest.files.find(f => f.name === fname) };
+}
+// a raw request body, at most MAX_FILE_MB: what is over the limit is read and dropped, so the answer still arrives
+const readRaw = (req) => new Promise((resolve, reject) => {
+  const cap = MAX_FILE_MB * 1024 * 1024, chunks = []; let n = 0;
+  req.on('data', (d) => { n += d.length; if (n <= cap) chunks.push(d); });
+  req.on('end', () => n > cap ? reject(new UserError(`The file is larger than ${MAX_FILE_MB} MB.`)) : resolve(Buffer.concat(chunks)));
+  req.on('error', reject);
+});
+const header = (req, k) => { try { return decodeURIComponent(String(req.headers[k] || '')); } catch { return ''; } };
+
 // ---------- HTTP ----------
 const send = (res, code, obj) => { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(b); };
 const readBody = (req) => new Promise((resolve, reject) => {
   let body = ''; req.on('data', (d) => { body += d; if (body.length > 4e6) req.destroy(); });
   req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('invalid JSON')); } });
 });
-const MIME = { pdf: 'application/pdf', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', json: 'application/json', xml: 'application/xml; charset=utf-8' };
+const MIME = { pdf: 'application/pdf', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', json: 'application/json', xml: 'application/xml; charset=utf-8',
+               mhtml: 'multipart/related', webarchive: 'application/x-webarchive', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -496,6 +594,19 @@ http.createServer(async (req, res) => {
                            ...(name ? { 'Content-Disposition': `inline; filename="source-${id}-${name}"` } : {}) });
       return res.end(await readFile(p));
     } catch { return send(res, 404, { ok: false, error: 'not collected' }); }
+  }
+
+  const up = url.pathname.match(/^\/library\/(\d+)\/upload$/);
+  if (req.method === 'POST' && up) {
+    try {
+      const buf = await readRaw(req);
+      const part = header(req, 'x-part') === 'extra' ? 'extra' : 'main';
+      return send(res, 200, await oneAtATime(up[1], () => upload(up[1], buf, { name: header(req, 'x-file-name'), part, by: header(req, 'x-uploaded-by'), url: header(req, 'x-source-url') })));
+    } catch (e) {
+      if (e instanceof UserError) return send(res, 422, { ok: false, error: e.message });
+      console.error('upload', up[1], e);
+      return send(res, 500, { ok: false, error: 'The file could not be stored.' });
+    }
   }
 
   if (req.method !== 'POST' || !['/search', '/collect', '/library-archive'].includes(url.pathname)) return send(res, 404, { ok: false, error: 'not found' });

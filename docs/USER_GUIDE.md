@@ -136,10 +136,18 @@ how many of its analysed sources have been reviewed; ✓ when all passed, ✗ wh
 - **Not analysed** (in the top menu, for experts): every source without an in-depth analysis, grouped by the reason: waiting in
   the queue (passed the screen but not chosen within the analysis budget; the selection's reason is shown), duplicates (the same
   document as another source, which is named), set aside by the
-  screen (with the AI's reason), could not be downloaded (with the error), not screened yet, and, for spot-checks, sources the
+  screen (with the AI's reason), could not be downloaded (with the reason), not screened yet, and, for spot-checks, sources the
   analysis judged not AI4SG. Open any of them to read it; if it is worth analysing, click **Analyse** (or tick several and
   **Analyse selected**, up to 30). A source without text is downloaded first. Each takes about a minute; the page shows when
   the request has finished.
+- **Could not be downloaded**: each source says why, and a tag says what to do. **Retry download**: probably temporary, or
+  the file was too large before; click *Retry download & analyse*. **Find and upload by hand**: the website refuses scripts, the
+  address is gone, or the page shows its text only in a browser; open it in your browser (or search for its title), save it, and
+  upload it on the source's page (*Add the document by hand*: a PDF, a page saved with *Save page as*, Safari's web archive, a
+  Word or text file, up to 100 MB), then *Upload and analyse*. **Cannot be obtained**: a video, or someone searched and found no
+  copy (*Mark as cannot be obtained*, with where you looked; it can be undone). Sources whose document was uploaded stay listed
+  under **Uploaded by hand**, but no longer count as failed downloads. On a source that only has its abstract, *Upload a better
+  copy* adds the full text the same way.
 
 **Flags**: `quote_not_found` (a quote is not in the source text), `cost_without_evidence` /
 `benefit_without_evidence` / `outcome_without_evidence` (a figure with no matching quote), `no_text_extracted` (page or PDF unreadable),

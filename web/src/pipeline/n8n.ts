@@ -1,5 +1,5 @@
 import { env } from "@/lib/env";
-import type { PipelineAdapter, RunSettings } from "./adapter";
+import type { PipelineAdapter, RunSettings, UploadResult } from "./adapter";
 
 export const SECRET_HEADER = "x-ai4sg-key";
 
@@ -33,5 +33,21 @@ export const n8nAdapter: PipelineAdapter = {
   readFile(sourceId, name) {
     const safe = name === "text" ? "text" : `file/${name.replace(/[^\w.-]/g, "")}`;
     return fetch(`${env.codexRunnerUrl}/library/${sourceId}/${safe}`, { signal: AbortSignal.timeout(60000) });
+  },
+  async uploadFile(sourceId, data, meta) {
+    let res: Response;
+    try {
+      res = await fetch(`${env.codexRunnerUrl}/library/${sourceId}/upload`, {
+        method: "POST", body: data as BodyInit, signal: AbortSignal.timeout(180000),
+        headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(meta.name), "X-Part": meta.part,
+                   "X-Uploaded-By": encodeURIComponent(meta.by), "X-Source-Url": encodeURIComponent(meta.url) },
+      });
+    } catch (e) {
+      throw new Error(`The source library could not be reached (${(e as Error).message}).`);
+    }
+    const out = (await res.json().catch(() => null)) as UploadResult | null;
+    if (res.status === 422 && out && !out.ok) return out;   // the file itself is the problem: say why
+    if (!res.ok || !out?.ok) throw new Error(`The source library could not store the file (HTTP ${res.status}).`);
+    return out;
   },
 };

@@ -20,6 +20,8 @@ export const sourceFilters = z.object({
   status: z.enum(["analysed", "queued", "duplicate", "filtered", "failed", "not_screened", "judged", "extraction_failed"]).catch("analysed").default("analysed"),
   run: z.coerce.number().int().positive().optional().catch(undefined),
   has_outcomes: flag, has_cost: flag,
+  // within "failed": what to do about it (api.download_action); "uploaded" = documents uploaded by hand
+  action: z.enum(["retry", "by_hand", "unobtainable", "uploaded"]).optional().catch(undefined),
   sort: z.enum(["default", "relevance", "new", "score", "domain", "country", "type"]).catch("default").default("default"),
   page: pageNo,
 });

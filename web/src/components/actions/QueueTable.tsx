@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { DOMAIN_TAGS } from "@/lib/vocab";
+import { DOMAIN_TAGS, DOWNLOAD_ACTION } from "@/lib/vocab";
 import { JobWatcher } from "./JobWatcher";
 
-export type QueueRow = { id: number; headline: string; meta: string; url: string; tags: string[]; text: string; why: string; projectCode?: string; projectName?: string; guess?: string; label: string };
+export type QueueRow = { id: number; headline: string; meta: string; url: string; tags: string[]; text: string; why: string; projectCode?: string; projectName?: string; guess?: string; label: string; action?: string; buttons: ("analyse" | "upload")[] };
 
 export function QueueTable({ rows, canAnalyse }: { rows: QueueRow[]; canAnalyse: boolean }) {
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -26,7 +26,7 @@ export function QueueTable({ rows, canAnalyse }: { rows: QueueRow[]; canAnalyse:
     setJobs((j) => [out.job_id, ...j]);
     setMsg(`Sent ${out.sources} source${out.sources === 1 ? "" : "s"} to the analysis: about ${Math.max(1, out.sources)} minute${out.sources === 1 ? "" : "s"}.${out.skipped?.length ? ` ${out.skipped.length} already being analysed.` : ""}`);
   };
-  const free = rows.filter((r) => !sent.has(r.id));
+  const free = rows.filter((r) => !sent.has(r.id) && r.buttons.includes("analyse"));
   return (
     <div>
       {canAnalyse && (
@@ -48,15 +48,17 @@ export function QueueTable({ rows, canAnalyse }: { rows: QueueRow[]; canAnalyse:
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                {canAnalyse && <td><input type="checkbox" aria-label={`Select S${r.id}`} disabled={sent.has(r.id)} checked={sel.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>}
+                {canAnalyse && <td><input type="checkbox" aria-label={`Select S${r.id}`} disabled={sent.has(r.id) || !r.buttons.includes("analyse")} checked={sel.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>}
                 <td>
                   <Link href={`/sources/${r.id}`} className="orig">{r.headline}</Link>
                   <div className="note">{r.tags.map((t) => DOMAIN_TAGS[t] ?? t).join(", ")} · {r.meta} · <a href={r.url} target="_blank" rel="noopener noreferrer">open ↗</a></div>
                 </td>
                 <td>{r.text}</td>
-                <td className="text-ink-2 text-[14px]">{r.why}</td>
+                <td className="text-ink-2 text-[14px]">{r.action && DOWNLOAD_ACTION[r.action] && <span className={`ver ${DOWNLOAD_ACTION[r.action].cls} mr-1.5`} title={DOWNLOAD_ACTION[r.action].help}>{DOWNLOAD_ACTION[r.action].label}</span>}{r.why}</td>
                 <td>{r.projectCode ? <><Link href={`/projects/${r.projectCode}`}>{r.projectCode}</Link> {r.projectName}</> : r.guess}</td>
-                {canAnalyse && <td>{sent.has(r.id) ? <span className="ver ver-ok">sent</span> : <button className="btn" onClick={() => analyse([r.id])}>{r.label}</button>}</td>}
+                {canAnalyse && <td>{sent.has(r.id) ? <span className="ver ver-ok">sent</span> : r.buttons.length > 0 && <div className="flex flex-col gap-1 items-stretch">{r.buttons.map((b) => b === "analyse"
+                  ? <button key={b} className="btn" onClick={() => analyse([r.id])}>{r.label}</button>
+                  : <Link key={b} href={`/sources/${r.id}#upload`} className="btn" title="Found the document yourself? Upload it on the source's page">Upload a file…</Link>)}</div>}</td>}
               </tr>
             ))}
           </tbody>

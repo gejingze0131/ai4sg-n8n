@@ -4,15 +4,18 @@ import { isExpert } from "@/auth/roles";
 import { viewer } from "@/auth/session";
 import { SourceProjectActions } from "@/components/actions/ProjectActions";
 import { ReviewBar } from "@/components/actions/ReviewBar";
+import { MarkUnobtainable, RetryDownload } from "@/components/actions/DownloadActions";
+import { UploadDocument } from "@/components/actions/UploadDocument";
 import { Fact, FactCard, Kv, Ladder, Quotes, Sec, Tick, type Quote } from "@/components/detail/parts";
 import { LocationMap } from "@/components/detail/LocationMap";
 import { Chip, DecisionChip, DomainChips, FlagChips } from "@/components/ui";
 import { getSource } from "@/lib/queries/sources";
-import { AI_ROLE, COST_CATEGORY, DATABASE, DATA_SOURCE, DOMAIN_TAGS, EVIDENCE_LABEL, FILE_KIND, GOV_ROLE, LEVEL, RELATION, SCOPE, SOURCE_TYPE, STAGE, SUBJECT_DOMAIN, TECH, TIMELINE_STATUS, fmtNum, langName, pretty } from "@/lib/vocab";
+import { AI_ROLE, COST_CATEGORY, DATABASE, DATA_SOURCE, DOMAIN_TAGS, EVIDENCE_LABEL, FILE_KIND, GOV_ROLE, LEVEL, RELATION, SCOPE, SOURCE_TYPE, STAGE, SUBJECT_DOMAIN, TECH, TIMELINE_STATUS, DOWNLOAD_ACTION, downloadProblem, fmtNum, langName, pretty } from "@/lib/vocab";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) { return { title: `Source S${(await params).id}` }; }
 
 const short = (u: string) => String(u).replace(/^https?:\/\//, "").slice(0, 60);
+const fileType = (name: string) => ({ pdf: "PDF", docx: "Word file", txt: "text", webarchive: "web archive", mhtml: "web page" } as Record<string, string>)[String(name).split(".").pop() ?? ""] ?? "web page";
 
 export default async function SourcePage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -42,7 +45,11 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
   const brk: any[] = Array.isArray(c.breakdown) ? c.breakdown : [];
   const cur = [...new Set(brk.map((x) => x.currency || c.currency).filter(Boolean))];
   const maxCost = Math.max(1, ...brk.map((x) => Number(x.amount) || 0));
-  const dlError = files.find((x) => x.error)?.error;
+  const problem = downloadProblem(r.download_error ?? files.find((x) => x.error)?.error);
+  const canUpload = expert && !r.extraction_id && r.state !== "duplicate";
+  const act = DOWNLOAD_ACTION[r.download_action ?? ""], lc = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
+  const up = files.filter((x) => x.kind === "upload" && !x.superseded).at(-1);
+  const gaveUp = r.unobtainable as { by?: string; at?: string; note?: string } | null;
   const req: string[] = im.requirements ?? [], bar: string[] = im.barriers ?? [], fac: string[] = im.facilitators ?? [];
   const anyUse = ["problem", "primary_user", "ai_role", "human_role", "channel"].some((k) => u[k]);
   const Card = (a: { title: React.ReactNode; name: string; block: any; wide?: boolean; children: React.ReactNode }) => <FactCard evidence={evidence} lang={lang} {...a} />;
@@ -62,7 +69,22 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
       {r.state === "extraction_failed" && <div className="banner banner-bad">The AI could not produce a structured result for this source. Open the source to review it manually.</div>}
       {pick?.reason && <div className="banner">{pick.selected ? `Chosen for the in-depth analysis${pick.rank ? ` (#${pick.rank})` : ""}` : "Not chosen for the analysis yet"}: {pick.reason} <span className="ver ver-none">{pick.method}</span></div>}
       {r.state === "queued" && <div className="banner banner-warn">Queued: passed the AI screen{screen?.relevance != null ? ` (relevance ${Math.round(100 * screen.relevance)}%)` : ""} and waits for the in-depth analysis{screen?.reason ? `. Screen: ${screen.reason}` : ""}. <Link href="/queue">Send it to the analysis</Link>.</div>}
-      {r.state === "download_failed" && <div className="banner banner-bad">The source could not be downloaded ({dlError ?? "no readable text"}), so it was not screened. Open it to check it by hand.</div>}
+      {r.state === "download_failed" && (
+        <div className="banner banner-bad">
+          {act && <span className={`ver ${act.cls} mr-1.5`}>{act.label}</span>}The source could not be downloaded: {lc(problem.label)}, so it was not screened.{" "}
+          {r.download_action === "retry" && <>{/larger than 40 MB/.test(r.download_error ?? "") ? "The library now takes files up to 100 MB." : "This was probably temporary."} Try the download again: {expert && <RetryDownload sourceId={Number(r.id)} />}</>}
+          {r.download_action === "by_hand" && <>{problem.hint}{canUpload && <> Then <a href="#upload">upload it below</a>.</>}</>}
+          {r.download_action === "unobtainable" && (gaveUp
+            ? <>{gaveUp.by ? `${gaveUp.by} looked` : "A reviewer looked"} for it and found no copy{gaveUp.at ? ` (${String(gaveUp.at).slice(0, 10)})` : ""}{gaveUp.note ? `: ${gaveUp.note}` : ""}. {expert && <MarkUnobtainable sourceId={Number(r.id)} marked />}</>
+            : "It is a video or audio page: there is no document to analyse.")}
+        </div>
+      )}
+      {(r.recovered || (r.state === "not_screened" && r.uploaded)) && (
+        <div className={`banner ${r.state === "not_screened" ? "banner-warn" : "banner-good"}`}>
+          {r.recovered && <><span className={`ver ${DOWNLOAD_ACTION.uploaded.cls} mr-1.5`}>{DOWNLOAD_ACTION.uploaded.label}</span>It could not be downloaded ({lc(problem.label)}); {expert && up?.uploaded_by ? up.uploaded_by : "a reviewer"} uploaded the document{up?.uploaded_at ? ` on ${String(up.uploaded_at).slice(0, 10)}` : ""}. </>}
+          {r.state === "not_screened" && <>Not screened yet: the next run of its domain screens it. To have it analysed now, {expert ? <Link href="/queue?status=not_screened">send it to the analysis</Link> : "an expert can send it to the analysis"}.</>}
+        </div>
+      )}
       {(r.state === "filtered" || r.state === "judged_out") && <div className="banner banner-warn">Filtered out{r.state === "filtered" ? " by the AI screen" : " by the in-depth analysis"}{screen ? ` (AI4SG: ${screen.is_ai4sg ? "yes" : "no"}, screen relevance ${Math.round(100 * (screen.relevance ?? 0))}%)` : ""}. Shown only for spot-checks. {screen?.reason}</div>}
       {flags.length > 0 && <div className="chips mt-2"><FlagChips flags={flags} /></div>}
       <div className="card p-3.5 mt-3">
@@ -71,6 +93,13 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
         <div className="text-ink-2 mt-0.5 text-[14px]">{[r.publisher, r.published].filter(Boolean).join(" · ")}{(r.publisher || r.published) && " · "}<a href={r.url} target="_blank" rel="noopener noreferrer">Open source ↗</a></div>
       </div>
       {(r.summary || (screen?.reason && !full)) && <p className="mt-3">{r.summary || `Screen: ${screen.reason}`}</p>}
+      {/* one place whatever the state, so the form keeps its message when the upload changes the state */}
+      {canUpload && (
+        <Sec title={r.state === "download_failed" ? "Add the document by hand" : "A better copy"}>
+          <UploadDocument sourceId={Number(r.id)} failed={r.state === "download_failed"} hasUpload={Boolean(r.uploaded)} />
+          {r.state === "download_failed" && !gaveUp && <MarkUnobtainable sourceId={Number(r.id)} marked={false} />}
+        </Sec>
+      )}
 
       {full && (
         <>
@@ -192,14 +221,14 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
             {r.found_via && <div className="mid text-[16px]">Found by following a lead: {RELATION[r.relation] ?? "linked from"} {expert || r.via_url ? <Link href={`/sources/${r.found_via}`}>{r.via_title || r.via_url}</Link> : r.via_title}</div>}
             <Kv pairs={[["Found by", DATABASE[r.database] ?? r.database], ["DOI", r.doi]]} />
           </Fact>
-          <Fact title="Local copies" wide badge={<span className="ver ver-none">downloaded when found; datasets are never downloaded</span>}>
+          <Fact title="Local copies" wide badge={<span className="ver ver-none">downloaded when found, or uploaded by a reviewer; datasets are never downloaded</span>}>
             {got.length || other.length ? (
               <>
                 <div className="tbl-wrap"><table className="qt"><thead><tr><th>File</th><th>Copy</th><th>Original</th></tr></thead>
                   <tbody>
-                    {got.map((x, i) => <tr key={i}><td>{FILE_KIND[x.kind] ?? x.kind}{x.note && <span className="text-muted ml-1">{x.note}</span>}</td>
-                      <td>{expert ? <a href={`/api/sources/${r.id}/files/${encodeURIComponent(x.name)}`} target="_blank" rel="noopener">Local copy ↗</a> : <span className="note">Experts only</span>} <span className="text-muted">{String(x.name).endsWith(".pdf") ? "PDF" : "web page"}, {fmtNum(Math.max(1, Math.round((x.bytes ?? 0) / 1024)))} KB</span></td>
-                      <td><a href={x.url} target="_blank" rel="noopener noreferrer">{short(x.url)}</a></td></tr>)}
+                    {got.map((x, i) => <tr key={i}><td>{FILE_KIND[x.kind] ?? x.kind}{x.kind === "upload" && x.part === "extra" && " (appendix or related report)"}{x.note && <span className="text-muted ml-1">{x.note}</span>}{x.superseded && <span className="ver ver-none ml-1">replaced by a later upload, not read</span>}</td>
+                      <td>{expert ? <a href={`/api/sources/${r.id}/files/${encodeURIComponent(x.name)}`} target="_blank" rel="noopener">Local copy ↗</a> : <span className="note">Experts only</span>} <span className="text-muted">{fileType(x.name)}, {fmtNum(Math.max(1, Math.round((x.bytes ?? 0) / 1024)))} KB</span></td>
+                      <td>{x.kind === "upload" ? <span className="text-[14px]">{x.original_name}{expert && x.uploaded_by && <span className="text-muted"> · by {x.uploaded_by}</span>}{x.uploaded_at && <span className="text-muted"> · {String(x.uploaded_at).slice(0, 10)}</span>}</span> : <a href={x.url} target="_blank" rel="noopener noreferrer">{short(x.url)}</a>}</td></tr>)}
                     {other.map((x, i) => <tr key={i}><td>{FILE_KIND[x.kind] ?? x.kind}</td><td><span className="ver ver-none">{x.skipped || x.error || "not downloaded"}</span></td><td><a href={x.url} target="_blank" rel="noopener noreferrer">{short(x.url)}</a></td></tr>)}
                   </tbody></table></div>
                 {r.text_chars ? <div className="note mt-1">Text read by the AI: {fmtNum(r.text_chars)} characters{expert && <> · <a href={`/api/sources/${r.id}/files/text`} target="_blank" rel="noopener">show text</a></>}</div> : null}

@@ -2,11 +2,13 @@
 """html2text: readable text of a saved web page (main content only), for reading and for quote checking.
 Usage: html2text page.html > page.txt
 Keeps <article> or <main> when the page has one, otherwise <body>; drops scripts, styles, navigation, headers,
-footers, sidebars and forms. Block elements become line breaks."""
+footers, sidebars and form controls. Block elements become line breaks.
+Also reads a page saved as one file (.mhtml / .mht, Safari .webarchive), a Word file (.docx) and JATS XML.
+(A <form> itself is kept: ASP.NET and Livewire sites put the whole page inside one.)"""
 import html, re, sys
 from html.parser import HTMLParser
 
-DROP = {"script", "style", "noscript", "nav", "header", "footer", "aside", "form", "svg", "iframe", "button", "template"}
+DROP = {"script", "style", "noscript", "nav", "header", "footer", "aside", "select", "textarea", "svg", "iframe", "button", "template"}
 BLOCK = {"p", "div", "section", "article", "main", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
          "blockquote", "pre", "figcaption", "dd", "dt"}
 VOID = {"br", "img", "hr", "meta", "link", "input", "source", "wbr", "area", "base", "col", "embed", "param", "track"}
@@ -77,10 +79,42 @@ def clean(chunks):
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
+def saved_page(path):
+    """the HTML of a saved page and its encoding ("" = read it from the page): a plain file, .mhtml, or a Safari web archive"""
+    raw = open(path, "rb").read()
+    low = path.lower()
+    if low.endswith(".webarchive") or raw.startswith(b"bplist00"):
+        import plistlib
+        main = plistlib.loads(raw).get("WebMainResource", {})
+        return bytes(main.get("WebResourceData", b"")), str(main.get("WebResourceTextEncodingName") or "")
+    if low.endswith((".mhtml", ".mht")):
+        from email import message_from_bytes, policy
+        for part in message_from_bytes(raw, policy=policy.default).walk():
+            if part.get_content_type() == "text/html":
+                return part.get_payload(decode=True) or b"", part.get_content_charset() or ""
+        return b"", ""
+    return raw, ""
+
+
+def docx_text(path):
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        info = z.getinfo("word/document.xml")
+        if info.file_size > 200 * 1024 * 1024:
+            raise ValueError("document.xml is too large")
+        xml = z.read(info).decode("utf-8", errors="replace")
+    xml = re.sub(r"</w:p>|<w:br[^>]*/>|<w:cr/>", "\n", xml)
+    xml = re.sub(r"<w:tab/>", "\t", xml)
+    return clean([html.unescape(re.sub(r"<[^>]+>", "", xml))])
+
+
 def main():
-    raw = open(sys.argv[1], "rb").read()
+    if sys.argv[1].lower().endswith(".docx"):
+        sys.stdout.write(docx_text(sys.argv[1]) + "\n")
+        return
+    raw, enc = saved_page(sys.argv[1])
     m = re.search(rb'charset=["\']?([\w-]+)', raw[:4000], re.I)
-    enc = (m.group(1).decode() if m else "utf-8")
+    enc = enc or (m.group(1).decode() if m else "utf-8")
     try:
         doc = raw.decode(enc, errors="replace")
     except LookupError:

@@ -55,6 +55,8 @@
   .ver-ok { background: var(--color-good-soft); color: var(--color-good); }
   .ver-no { background: var(--color-bad-soft); color: var(--color-bad); }
   .ver-none { background: var(--color-surface-2); color: var(--color-muted); }
+  .ver-warn { background: var(--color-warn-soft); color: var(--color-warn); }
+  .ver-info { background: var(--color-accent-soft); color: var(--color-accent); }
 
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--color-ink); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
   .btn:hover { background: var(--color-surface-2); text-decoration: none; }

@@ -16,4 +16,11 @@ export interface PipelineAdapter {
   forgetRun(jobId: string, runId: number, sourceIds: number[]): Promise<{ moved: number }>;
   /** a stored copy of a source (`name` = a file in its manifest, or "text") */
   readFile(sourceId: number, name: string): Promise<Response>;
+  /** stores a document a reviewer found by hand among the source's files and writes the source's text again */
+  uploadFile(sourceId: number, data: Uint8Array, meta: UploadMeta): Promise<UploadResult>;
 }
+
+export type UploadMeta = { name: string; part: "main" | "extra"; by: string; url: string };
+export type UploadResult =
+  | { ok: true; files: unknown[]; text_chars: number; text_level: "full" | "abstract" | "none"; added: { name: string; original_name: string; bytes: number; text_chars: number } }
+  | { ok: false; error: string };

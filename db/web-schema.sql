@@ -43,6 +43,20 @@ CREATE OR REPLACE FUNCTION api.reach_class(unit TEXT) RETURNS TEXT AS $$
     ELSE 'other' END FROM m
 $$ LANGUAGE sql IMMUTABLE PARALLEL SAFE;
 
+-- What to do about a download that gave no text (shown with the reason in the "Could not be downloaded" list):
+--   retry          the library can fetch it: the next run of its domain tries once more, or "Retry download & analyse"
+--   by_hand        open it in a browser, or find another copy, and upload it
+--   unobtainable   no document to get: a video, or a reviewer searched for it and found none
+-- (an uploaded one is "uploaded"; see download_action in api.source_cards)
+CREATE OR REPLACE FUNCTION api.download_action(err TEXT, url TEXT, tries INT, marked JSONB) RETURNS TEXT AS $$
+  SELECT CASE
+    WHEN marked IS NOT NULL THEN 'unobtainable'
+    WHEN url ~* '^https?://([a-z0-9-]+\.)*(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|soundcloud\.com|open\.spotify\.com)(/|$)' THEN 'unobtainable'
+    WHEN err ~ 'larger than 40 MB' THEN 'retry'   -- the library takes up to 100 MB now
+    WHEN COALESCE(tries, 0) < 2 AND err ~* '(HTTP (5[0-9][0-9]|429)|EAI_AGAIN|ECONNRESET|socket hang up|timeout|aborted|^fetch failed$)' THEN 'retry'
+    ELSE 'by_hand' END
+$$ LANGUAGE sql IMMUTABLE PARALLEL SAFE;
+
 -- One row per source, with its latest analysis. state:
 --   analysed            analysed and judged AI4SG (what visitors can see)
 --   judged_out          analysed, judged not AI4SG
@@ -86,6 +100,12 @@ SELECT
   COALESCE((e.fields->'cost'->>'stated')::boolean, false) OR COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(e.fields->'cost'->'breakdown') = 'array' THEN e.fields->'cost'->'breakdown' END), 0) > 0 AS has_cost,
   COALESCE(e.flags, '[]'::jsonb) AS flags,
   s.text_level, s.text_chars, s.duplicate_of, s.project_guess, s.status AS raw_status, s.found_via IS NOT NULL AS cascaded,
+  de.err AS download_error,
+  EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.files) = 'array' THEN s.files ELSE '[]'::jsonb END) f WHERE f->>'kind' = 'upload') AS uploaded,
+  -- a failed download whose document a reviewer uploaded stays in the failed list as "uploaded" (not counted there)
+  CASE WHEN s.recovered_at IS NOT NULL THEN 'uploaded'
+       WHEN e.id IS NULL AND s.status = 'collect_failed' THEN api.download_action(de.err, s.url, s.collect_tries, s.unobtainable) END AS download_action,
+  s.recovered_at IS NOT NULL AS recovered, s.recovered_at, s.unobtainable,
   sp.project_id, p.code AS project_code, COALESCE(NULLIF(p.synthesis->'llm'->>'name', ''), p.name) AS project_name, sp.method AS project_method, sp.reason AS project_reason,
   t.code AS tool_code, t.name AS tool_name,
   rv.decision AS review_decision, rv.comment AS review_comment, rv.reviewer, rv.reviewer_id, rv.created_at AS reviewed_at,
@@ -94,6 +114,11 @@ SELECT
   s.pick, s.screen
 FROM sources s
 LEFT JOIN LATERAL (SELECT x.* FROM extractions x WHERE x.source_id = s.id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) e ON true
+-- why the download gave no text: the page's own failure first, then that of any other file (datasets skipped on purpose do not count)
+LEFT JOIN LATERAL (SELECT COALESCE(f->>'error', f->>'skipped') AS err
+                   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.files) = 'array' THEN s.files ELSE '[]'::jsonb END) f
+                   WHERE f->>'name' IS NULL AND (f ? 'error' OR (f ? 'skipped' AND f->>'skipped' NOT LIKE 'dataset%'))
+                   ORDER BY (f->>'kind' = 'main') DESC LIMIT 1) de ON true
 LEFT JOIN source_projects sp ON sp.source_id = s.id
 LEFT JOIN ai_projects p ON p.id = sp.project_id
 LEFT JOIN ai_tools t ON t.id = p.tool_id
@@ -225,9 +250,11 @@ GRANT SELECT ON ALL TABLES IN SCHEMA api TO web_ro, web_rw;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA api TO web_ro, web_rw;
 -- these run with the rights of the tables owner: closed to everyone except the roles named here (and n8n, which owns them)
 REVOKE EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT), ai4sg_merge_projects(TEXT, TEXT, TEXT),
-  ai4sg_project_change(TEXT, BIGINT, TEXT, TEXT, TEXT), ai4sg_remove_empty_projects(BIGINT[]), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT) FROM PUBLIC;
+  ai4sg_project_change(TEXT, BIGINT, TEXT, TEXT, TEXT), ai4sg_remove_empty_projects(BIGINT[]), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT),
+  ai4sg_attach_files(BIGINT, JSONB, INT, TEXT), ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT),
-  ai4sg_merge_projects(TEXT, TEXT, TEXT), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT) TO web_rw;
+  ai4sg_merge_projects(TEXT, TEXT, TEXT), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT), ai4sg_attach_files(BIGINT, JSONB, INT, TEXT),
+  ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT) TO web_rw;
 COMMIT;
 
 -- searching by name stays fast as the tables grow

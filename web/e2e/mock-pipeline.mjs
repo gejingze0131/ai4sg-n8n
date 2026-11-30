@@ -1,6 +1,7 @@
 // Stands in for n8n, codex-runner and the OpenAI API in tests: nothing here costs money or touches real data.
 //   /webhook/*        checks the shared key, records the call, then reports the job as running and done
-//   /library/*        a stored page containing a script (to test the sandbox) and its text
+//   /library/*        a stored page containing a script (to test the sandbox) and its text; an upload is "stored" when it has
+//                     at least 300 bytes, otherwise refused like a file without text
 //   /library-archive  pretends to move folders
 //   /v1/*             always fails, like an OpenAI outage
 //   /__calls          what was received
@@ -15,6 +16,17 @@ const report = (job, status, extra = {}) => fetch(`${WEB}/api/internal/jobs/${jo
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
+  const up = url.pathname.match(/^\/library\/(\d+)\/upload$/);
+  if (req.method === "POST" && up) {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const buf = Buffer.concat(chunks), name = decodeURIComponent(req.headers["x-file-name"] || "");
+    calls.push({ name: "library-upload", body: { id: Number(up[1]), file: name, part: req.headers["x-part"], bytes: buf.length } });
+    if (buf.length < 300) return json(res, 422, { ok: false, error: "No usable text in this file (only a few words of text)." });
+    const added = { kind: "upload", part: req.headers["x-part"] === "extra" ? "extra" : "main", name: "1-upload.html", original_name: name, bytes: buf.length, text_chars: buf.length,
+                    uploaded_by: decodeURIComponent(req.headers["x-uploaded-by"] || ""), uploaded_at: new Date().toISOString() };
+    return json(res, 200, { ok: true, files: [added], text_chars: buf.length, text_level: buf.length >= 3000 ? "full" : "abstract", added });
+  }
   let raw = "";
   for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};

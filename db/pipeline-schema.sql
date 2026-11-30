@@ -180,6 +180,10 @@ ALTER TABLE ai_projects ADD COLUMN IF NOT EXISTS deployment JSONB;   -- {place, 
 -- a duplicate source (status 'duplicate') is the same document as another source (another URL, a preprint, a reprint): not analysed
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS duplicate_of BIGINT REFERENCES sources(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS ai_projects_tool_idx ON ai_projects (tool_id);
+-- v21: a source that could not be downloaded, whose document a reviewer then uploaded (listed with the failed downloads,
+-- not counted); and a reviewer's finding that the document cannot be obtained at all ({by, at, note})
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS recovered_at TIMESTAMPTZ;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS unobtainable JSONB;
 
 -- the tool called `name` (by name or alias, ignoring case), created when unknown; NULL for an empty name
 CREATE OR REPLACE FUNCTION ai4sg_tool_for(p_name TEXT, p_developer TEXT DEFAULT NULL) RETURNS BIGINT AS $$
@@ -381,6 +385,45 @@ BEGIN
   ELSIF p_action = 'merge' THEN RETURN QUERY SELECT * FROM ai4sg_merge_projects(p_from, p_target, p_actor);
   ELSE RAISE EXCEPTION 'action must be detach, move or merge' USING ERRCODE = '22023';
   END IF;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+-- a reviewer uploaded the document on the website (the library has stored it and written the text again): the source
+-- takes the new file list and text size. One that could not be downloaded now counts as downloaded (and as recovered),
+-- so the next run of its domain screens it, unless a reviewer sends it to the analysis first. Analysed sources keep what
+-- they were read from.
+CREATE OR REPLACE FUNCTION ai4sg_attach_files(p_source BIGINT, p_files JSONB, p_text_chars INT, p_text_level TEXT)
+RETURNS TABLE (id BIGINT, status TEXT, text_chars INT, text_level TEXT) AS $$
+#variable_conflict use_column
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = p_source) THEN RAISE EXCEPTION 'source % not found', p_source USING ERRCODE = 'P0002'; END IF;
+  IF EXISTS (SELECT 1 FROM extractions e WHERE e.source_id = p_source) THEN
+    RAISE EXCEPTION 'source % is analysed already: its result was read from the earlier text', p_source USING ERRCODE = '22023'; END IF;
+  IF jsonb_typeof(p_files) IS DISTINCT FROM 'array' OR p_text_level NOT IN ('full', 'abstract', 'none') THEN
+    RAISE EXCEPTION 'files must be a list and text_level full, abstract or none' USING ERRCODE = '22023'; END IF;
+  RETURN QUERY
+    -- the failed attempts recorded so far stay with the files (the reason the download failed is still shown)
+    UPDATE sources s SET files = p_files || COALESCE((SELECT jsonb_agg(f) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.files) = 'array' THEN s.files ELSE '[]'::jsonb END) f
+                                                      WHERE f->>'name' IS NULL AND NOT p_files @> jsonb_build_array(f)), '[]'::jsonb),
+           text_chars = GREATEST(COALESCE(p_text_chars, 0), 0), text_level = p_text_level, collected_at = now(),
+           status = CASE WHEN s.status IN ('candidate', 'collect_failed') THEN 'collected' ELSE s.status END,
+           recovered_at = CASE WHEN s.status = 'collect_failed' THEN now() ELSE s.recovered_at END, unobtainable = NULL
+    WHERE s.id = p_source
+    RETURNING s.id, s.status, s.text_chars, s.text_level;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+-- a reviewer looked for a document that could not be downloaded and found it nowhere (p_on = false takes that back)
+CREATE OR REPLACE FUNCTION ai4sg_mark_unobtainable(p_source BIGINT, p_on BOOLEAN, p_actor TEXT, p_note TEXT)
+RETURNS TABLE (id BIGINT, unobtainable JSONB) AS $$
+#variable_conflict use_column
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = p_source) THEN RAISE EXCEPTION 'source % not found', p_source USING ERRCODE = 'P0002'; END IF;
+  IF p_on AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = p_source AND s.status = 'collect_failed') THEN
+    RAISE EXCEPTION 'only a source that could not be downloaded can be marked as unobtainable' USING ERRCODE = '22023'; END IF;
+  RETURN QUERY
+    UPDATE sources s SET unobtainable = CASE WHEN p_on THEN jsonb_build_object('by', NULLIF(btrim(COALESCE(p_actor, '')), ''), 'at', now(),
+                                                                         'note', NULLIF(btrim(COALESCE(p_note, '')), '')) END
+    WHERE s.id = p_source
+    RETURNING s.id, s.unobtainable;
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- what taking a run out would remove (the same selection ai4sg_forget_run uses)

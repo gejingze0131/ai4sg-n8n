@@ -70,6 +70,8 @@ test.describe("anonymous visitor", () => {
     expect((await request.get("/api/sources?status=queued")).status()).toBe(403);
     expect((await request.get("/api/admin/users")).status()).toBe(403);
     expect((await request.get("/api/sources/1/files/x.pdf")).status()).toBe(403);
+    expect((await request.post("/api/sources/1/upload", { data: Buffer.from("x".repeat(400)), headers: { "X-File-Name": "x.html" } })).status()).toBe(403);
+    expect((await post(request, "/api/sources/1/unobtainable", { on: true })).status()).toBe(403);
     expect((await post(request, "/api/internal/jobs/00000000-0000-0000-0000-000000000000", { status: "done" })).status()).toBe(403);
   });
 
@@ -116,14 +118,15 @@ test("an expert reviews, requests analysis and corrects projects", async ({ page
   await page.getByRole("button", { name: "✓ Pass" }).click();
   await expect(page.locator(".chip-pass").first()).toBeVisible();
 
-  // not analysed list and analysis request
-  await page.goto("/queue");
+  // not analysed list and analysis request (when the queue is empty: the sources the screen set aside)
+  const status = (await (await r.get("/api/sources?status=queued")).json()).total > 7 ? "queued" : "filtered";
+  await page.goto(`/queue?status=${status}`);
   await expect(page.getByRole("tab", { name: /Waiting in the queue/ })).toBeVisible();
   await page.getByRole("button", { name: /^(Analyse|Download & analyse)$/ }).first().click();
   await expect(page.getByText(/Analysis: Finished/)).toBeVisible();
 
   // the same source cannot be sent twice while it is in progress
-  const queued = (await (await r.get("/api/sources?status=queued&sort=new")).json()).items.slice(5, 7).map((s: any) => Number(s.id));
+  const queued = (await (await r.get(`/api/sources?status=${status}&sort=new`)).json()).items.slice(5, 7).map((s: any) => Number(s.id));
   const [a, b] = await Promise.all([post(r, "/api/analyse", { source_ids: queued }), post(r, "/api/analyse", { source_ids: queued })]);
   expect([a.status(), b.status()].sort()).toEqual([200, 409]);
   expect((await post(r, "/api/analyse", { source_ids: Array.from({ length: 31 }, (_, i) => i + 1) })).status()).toBe(400);
@@ -148,6 +151,68 @@ test("an expert reviews, requests analysis and corrects projects", async ({ page
   expect((await post(r, "/api/admin/rescreen", { domain: "", limit: 1 })).status()).toBe(403);
   await page.goto("/admin");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+});
+
+test("an expert uploads a document that could not be downloaded", async ({ page }) => {
+  await register(page, "Expert", `uploader-${stamp}@ai4sg.test`, "E2E Uploader");
+  const r = page.request;
+  const id = await firstId(r, "status=failed&action=by_hand&sort=new");
+  const failedCount = async () => Number((await page.getByRole("tab", { name: /Could not be downloaded/ }).textContent())!.match(/\((\d+)\)/)![1]);
+
+  // the queue says why each download failed, tags what to do about it, and offers the upload
+  await page.goto("/queue?status=failed&action=by_hand&sort=new");
+  await expect(page.getByRole("link", { name: "Upload a file…" }).first()).toBeVisible();
+  await expect(page.locator("tbody .ver-warn", { hasText: "Find and upload by hand" }).first()).toBeVisible();
+  await expect(page.getByText(/No readable text \(blocked/)).toHaveCount(0);
+  const before = await failedCount();
+
+  await page.goto(`/sources/${id}`);
+  await expect(page.locator(".banner-bad")).toContainText("could not be downloaded:");
+  const box = page.locator("#upload");
+  const file = box.getByLabel("File to upload");
+
+  // a file without text is refused, with the reason
+  await file.setInputFiles({ name: "stub.html", mimeType: "text/html", buffer: Buffer.from("<html><body>Access denied</body></html>") });
+  await box.getByRole("button", { name: "Upload only" }).click();
+  await expect(box.getByRole("status")).toContainText("No usable text");
+
+  // a saved page (an ASP.NET page: all of it inside one form) is stored and sent to the analysis
+  const saved = `<!doctype html><html><head><title>Saved release</title></head><body><form id="form1"><div>${"An AI chatbot answers farmers' questions about crop insurance in 12 districts. ".repeat(60)}</div></form></body></html>`;
+  await file.setInputFiles({ name: "saved-release.html", mimeType: "text/html", buffer: Buffer.from(saved) });
+  await box.getByRole("button", { name: "Upload and analyse" }).click();
+  await expect(box.getByRole("status")).toContainText("Stored:");
+  await expect(box.getByRole("status")).toContainText("Sent to the in-depth analysis");
+
+  // the source now counts as downloaded, and its files list the upload and who made it
+  const s = (await (await r.get(`/api/sources/${id}`)).json()).source;
+  expect(s.state).toBe("not_screened");
+  expect(s.uploaded).toBe(true);
+  await page.reload();
+  await expect(page.getByText("saved-release.html")).toBeVisible();
+  await expect(page.getByText("by E2E Uploader")).toBeVisible();
+  await expect(page.locator(".banner", { hasText: "E2E Uploader uploaded the document" })).toBeVisible();
+
+  // it stays listed with the failed downloads as "uploaded by hand", but no longer counts there
+  await page.goto("/queue?status=failed&action=uploaded");
+  await expect(page.getByRole("link", { name: s.headline }).first()).toBeVisible();
+  expect(await failedCount()).toBe(before - 1);
+  const listed = (await (await r.get("/api/sources?status=failed&action=uploaded")).json()).items.find((x: any) => Number(x.id) === Number(id));
+  expect(listed.download_action).toBe("uploaded");
+
+  // a source nobody can find is marked as such, and the mark can be taken back
+  const other = await firstId(r, "status=failed&action=by_hand&sort=new");
+  await page.goto(`/sources/${other}`);
+  await page.getByText("Looked for it everywhere and found no copy?").click();
+  await page.getByLabel("Where you looked").fill("Searched the title and the ministry's site");
+  await page.getByRole("button", { name: "Mark as cannot be obtained" }).click();
+  await expect(page.locator(".banner-bad")).toContainText("E2E Uploader looked for it and found no copy");
+  await expect(page.locator(".banner-bad .ver")).toHaveText("Cannot be obtained");
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(page.locator(".banner-bad .ver")).toHaveText("Find and upload by hand");
+
+  // an analysed source keeps the text it was analysed from
+  const done = await firstId(r, "status=analysed");
+  expect((await r.post(`/api/sources/${done}/upload`, { data: Buffer.from(saved), headers: { "X-File-Name": "x.html" } })).status()).toBe(409);
 });
 
 test("an administrator runs the pipeline and manages users", async ({ page }) => {

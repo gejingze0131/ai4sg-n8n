@@ -11,6 +11,11 @@ export const loginBody = z.object({ email: z.email(), password: z.string().min(1
 
 export const reviewBody = z.object({ source_id: z.number().int().positive(), decision: z.enum(["approved", "rejected"]), comment: z.string().max(2000).optional().default("") });
 export const analyseBody = z.object({ source_ids: z.array(z.number().int().positive()).min(1).max(30, "at most 30 sources at a time") });
+export const MAX_UPLOAD_MB = 100;   // the library's limit for one file (COLLECT_MAX_FILE_MB)
+export const uploadQuery = z.object({ part: z.enum(["main", "extra"]).default("main"), analyse: z.enum(["0", "1"]).default("0").transform((v) => v === "1") });
+export type UploadQuery = z.output<typeof uploadQuery>;
+export const unobtainableBody = z.object({ on: z.boolean(), note: z.string().max(500).optional().default("") });
+export type UnobtainableBody = z.output<typeof unobtainableBody>;
 const projectCode = z.string().trim().toUpperCase().regex(/^P-\d{5}$/, "must look like P-00012");
 export const moveBody = z.object({ source_id: z.number().int().positive(), target: projectCode });
 export const detachBody = z.object({ source_id: z.number().int().positive() });
