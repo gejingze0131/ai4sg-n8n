@@ -372,12 +372,14 @@ const DATA_EXT = /\.(csv|tsv|xlsx?|xlsm|ods|json|xml|zip|gz|tgz|tar|7z|rar|dta|s
 const DATA_TYPE = /(csv|spreadsheet|excel|zip|x-tar|gzip|json|x-7z|rar|octet-stream-data)/i;
 const ORDER = { upload: 0, full_text: 1, main: 2, appendix: 3, related_report: 4, abstract: 5 };
 // bot checks, cookie walls and redirect stubs that come back instead of the page: never count them as the source's text
-const BLOCKED = /(checking your browser|client challenge|just a moment|verify (that )?you are (a )?human|are you a robot|captcha|access denied|enable javascript|please enable cookies|cookies? (are )?(disabled|required)|^\s*redirecting|unusual traffic|request (was )?blocked|403 forbidden|page not found)/i;
+const BLOCKED = /(checking your browser|client challenge|just a moment|verify (that )?you are (a )?human|are you a robot|access denied|enable javascript|please enable cookies|cookies? (are )?(disabled|required)|^\s*redirecting|unusual traffic|request (was )?blocked|403 forbidden|page not found)/i;
+// "Captcha" is also a field of many comment forms under real articles: a sign of a bot check only on an almost empty page
+const BLOCKED_WEAK = /captcha/i;
 const FULL_CHARS = 3000;   // less than this is an abstract or a stub, not the full text
 function unusable(text) {
   const t = String(text || '').trim();
   if (!t) return 'no text';
-  if (t.length < FULL_CHARS && BLOCKED.test(t.slice(0, 1500))) return 'bot check or redirect page instead of the content';
+  if (t.length < FULL_CHARS && (BLOCKED.test(t.slice(0, 1500)) || (t.length < 600 && BLOCKED_WEAK.test(t)))) return 'bot check or redirect page instead of the content';
   if (t.length < 200) return 'only a few words of text';
   return '';
 }
