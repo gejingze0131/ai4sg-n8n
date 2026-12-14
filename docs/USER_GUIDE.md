@@ -69,8 +69,11 @@ same tool. The definition is section 10 of the Extraction Skill ("One project, m
 7. **C3 · Project Synthesis** merges all sources of a project into one project record: every outcome, reach
    figure, cost and place keeps the source it came from (S12), and when there are several sources the AI writes
    a project summary (what the evidence shows, where sources agree or disagree, what is missing).
-8. **③ Project Summaries** (end of every run) re-summarises the projects that got new sources. Grouping and
-   duplicates are handled before the analysis (step 6), so there is no clean-up afterwards.
+8. **③ Project Summaries** (end of every run, and after every analysis) first checks the projects the analysis started
+   on its own (for sources analysed outside a run, or uploaded): each is compared with the other projects of the same
+   tool in the same country, and merged when it is the same deployment (a channel such as an app or a hotline is not a
+   separate deployment; when unsure they stay apart). Then it re-summarises the projects that got new sources. Grouping
+   and duplicates are otherwise handled before the analysis (step 6).
 
 ## 3. Running a search
 

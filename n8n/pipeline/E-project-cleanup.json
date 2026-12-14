@@ -5,7 +5,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## ③ Project Summaries (stage 3 of a run, and after an analysis started from the audit page)\nRemoves deployments and tools left without sources, then summarises (C3) every deployment whose summary is missing or older than its newest source or extraction. Grouping sources into deployments and tools, and finding duplicates, now happens before the analysis (stage ②, the organiser); reviewers correct it on the audit page (move a source, merge two deployments).",
+        "content": "## ③ Project Summaries (stage 3 of a run, and after an analysis started from the audit page)\nFirst the **deployment check** (③a): deployments the analysis started on its own since then are compared with the other deployments of the same tool in the same country, and merged when they are the same one. Then removes deployments and tools left without sources, and summarises (C3) every deployment whose summary is missing or older than its newest source or extraction. Grouping sources into deployments and tools, and finding duplicates, happens before the analysis (stage ②, the organiser); reviewers correct it on the audit page (move a source, merge two deployments).",
         "width": 1300,
         "height": 170
       },
@@ -49,7 +49,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        240,
+        480,
         40
       ],
       "credentials": {
@@ -94,7 +94,56 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        480,
+        720,
+        40
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ai4sgDeplCheck01"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "since": "={{ $('After a Run').first().json.since }}",
+            "dry_run": "false"
+          },
+          "schema": [
+            {
+              "id": "since",
+              "displayName": "since",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "dry_run",
+              "displayName": "dry_run",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "732c51bd-9cbb-5948-ad6f-813a41a91391",
+      "name": "Deployment Check",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        240,
         40
       ],
       "onError": "continueRegularOutput"
@@ -105,7 +154,7 @@
       "main": [
         [
           {
-            "node": "Stale Summaries",
+            "node": "Deployment Check",
             "type": "main",
             "index": 0
           }
@@ -117,6 +166,17 @@
         [
           {
             "node": "Summarise Projects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deployment Check": {
+      "main": [
+        [
+          {
+            "node": "Stale Summaries",
             "type": "main",
             "index": 0
           }

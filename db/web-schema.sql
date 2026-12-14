@@ -251,7 +251,7 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA api TO web_ro, web_rw;
 -- these run with the rights of the tables owner: closed to everyone except the roles named here (and n8n, which owns them)
 REVOKE EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT), ai4sg_merge_projects(TEXT, TEXT, TEXT),
   ai4sg_project_change(TEXT, BIGINT, TEXT, TEXT, TEXT), ai4sg_remove_empty_projects(BIGINT[]), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT),
-  ai4sg_attach_files(BIGINT, JSONB, INT, TEXT), ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT) FROM PUBLIC;
+  ai4sg_attach_files(BIGINT, JSONB, INT, TEXT), ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT), ai4sg_merge_deployments(TEXT, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT),
   ai4sg_merge_projects(TEXT, TEXT, TEXT), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT), ai4sg_attach_files(BIGINT, JSONB, INT, TEXT),
   ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT) TO web_rw;

@@ -66,6 +66,7 @@ Run page → B 搜索（Codex + OpenAlex/Europe PMC/ERIC/World Bank/AEA）→ �
 | `ai4sg-analyse` | POST | `{source_ids: [..≤30], reviewer}`：没正文的先下载，再 C2 + ③ |
 | `ai4sg-rescreen` | POST | `{domain, limit, min_relevance}` |
 | `ai4sg-select` | POST | `{domain, max, analyse}`：重新跑整理/挑选（`analyse:false` 只记录） |
+| `ai4sg-deployment-check` | POST | `{since}` 或 `{all: true}`，加 `dry_run`（默认 true，只报告）：③a 部署复查，见 README |
 
 `rows` 每项的键：`id`(extraction id) `source_id` `fields`(完整提取 JSON) `flags` `relevance_score` `screen_relevance` `source_screen`(初筛结果，含 `card`) `status` `created_at` `url` `title` `title_en` `country` `language` `source_type` `run_domain` `domain_tags` `pick` `run_id` `database` `doi` `files` `text_chars` `text_level` `duplicate_of` `via_*` `project_code` `project_name` `project_method` `project_reason` `tool_code` `tool_name` `review_*`。
 `projects` 每项：`id code name aliases implementing_org countries domain synthesis deployment tool_code tool_name tool_developer tool_aliases source_ids created_at updated_at review_*(旧的项目级审核)`。

@@ -1,0 +1,452 @@
+{
+  "id": "ai4sgDeplCheck01",
+  "name": "AI4SG · ③a Deployment Check",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## ③a Deployment Check (called by ③ after every analysis and every run)\nThe in-depth analysis (C2) links each source on its own; when it finds no matching deployment it starts a new one. This check looks again at every deployment started that way since the analysis began: next to the other deployments of the same tool in the same country (the 12 closest), GPT-6 Sol decides by the definition in the Extraction Skill (section \"One project, many sources\") whether it is one of them. A channel (app, website, chat account, hotline) is not a separate deployment; when unsure, they stay apart. Merges move the sources (method 'merged'), keep the old name as an alias, and the summaries are rewritten by ③. Deployments holding a reviewer's placement are never touched.\n**Webhook** `POST /webhook/ai4sg-deployment-check` (header key) `{\"since\": \"…\"}` or `{\"all\": true}`: a dry run that only reports, unless `\"dry_run\": false`.",
+        "width": 1500,
+        "height": 230
+      },
+      "id": "e1b2b57c-ef7e-57ea-b725-8c0b686e1d84",
+      "name": "Note · title",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "since"
+            },
+            {
+              "name": "dry_run"
+            }
+          ]
+        }
+      },
+      "id": "a110c9ed-b504-5eeb-a2fe-46dcb8449dd6",
+      "name": "From Summaries",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai4sg-deployment-check",
+        "responseMode": "lastNode",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "87555c9c-f58f-5a30-a0b7-9cf113b2f67a",
+      "name": "Check Requested",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "2e09f9e6-7586-57db-84d0-64831b86cfef",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ai4sgWebhookKey01",
+          "name": "AI4SG Webhook Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Started by ③ after an analysis or a run ({since}: check the deployments started since then, and merge), or by an\n// administrator through the webhook ({since} or {\"all\": true}; a dry run unless \"dry_run\": false).\nlet since = '', dry_run = false;\nlet hook = null;\ntry { hook = $('Check Requested').first().json; } catch (e) { hook = null; }\nif (hook) {\n  const b = hook.body || {};\n  dry_run = b.dry_run !== false;\n  since = b.all === true ? '' : String(b.since || '');\n  if (!since && b.all !== true) throw new Error('give \"since\" (a date and time) or \"all\": true');\n} else {\n  const j = $('From Summaries').first().json;\n  // never the whole history from ③: without a time, nothing is checked\n  since = String(j.since || '') || new Date().toISOString();\n  dry_run = String(j.dry_run || '') === 'true';\n}\nif (since && isNaN(Date.parse(since))) throw new Error('since must be a date and time');\nreturn [{ json: { since, dry_run } }];\n"
+      },
+      "id": "50afa903-1c08-5fe0-b30e-e0187a764435",
+      "name": "Check Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/skills/extraction/SKILL.md",
+        "options": {}
+      },
+      "id": "6236699b-d1ab-5663-90db-48ddc58bbaf8",
+      "name": "Load Skill",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        460,
+        100
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "id": "a0aedea9-5ab1-5470-861a-37db7a4d8b33",
+      "name": "Skill to Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- The deployments the analysis started itself (a source linked with method 'new') since $1 ('' = all of them), each with\n-- every other deployment of the same tool in the same country: one group per tool and country.\nWITH pc AS (\n  SELECT p.id, p.tool_id, lower(btrim(c)) AS country\n  FROM ai_projects p, jsonb_array_elements_text(\n    COALESCE(CASE WHEN jsonb_typeof(p.countries) = 'array' THEN p.countries END, '[]'::jsonb) ||\n    COALESCE(CASE WHEN jsonb_typeof(p.synthesis->'countries') = 'array' THEN p.synthesis->'countries' END, '[]'::jsonb)) c\n  WHERE p.tool_id IS NOT NULL AND btrim(c) <> ''),\nfresh AS (\n  SELECT DISTINCT pc.tool_id, pc.country, pc.id FROM pc\n  WHERE EXISTS (SELECT 1 FROM source_projects sp WHERE sp.project_id = pc.id AND sp.method = 'new'\n                  AND (NULLIF($1, '') IS NULL OR sp.created_at >= NULLIF($1, '')::timestamptz))),\ngrp AS (\n  SELECT f.tool_id, f.country, array_agg(DISTINCT f.id) AS fresh_ids,\n         (SELECT array_agg(DISTINCT x.id) FROM pc x WHERE x.tool_id = f.tool_id AND x.country = f.country) AS all_ids\n  FROM fresh f GROUP BY f.tool_id, f.country)\nSELECT g.tool_id, t.code AS tool_code, t.name AS tool_name, COALESCE(t.developer, '') AS tool_developer, g.country,\n  (SELECT jsonb_agg(p.code ORDER BY p.id) FROM ai_projects p WHERE p.id = ANY(g.fresh_ids)) AS fresh,\n  (SELECT jsonb_agg(jsonb_build_object(\n     'id', p.id, 'code', p.code, 'name', COALESCE(NULLIF(p.synthesis->'llm'->>'name', ''), p.name),\n     'aliases', COALESCE(p.aliases, '[]'::jsonb), 'org', COALESCE(p.implementing_org, ''),\n     'orgs', COALESCE(p.synthesis->'orgs', '[]'::jsonb), 'places', COALESCE(p.synthesis->'places', '[]'::jsonb),\n     'stage', COALESCE(p.synthesis->>'stage', ''), 'deployment', p.deployment,\n     'summary', left(COALESCE(NULLIF(p.synthesis->'llm'->>'summary', ''), p.summary, ''), 700),\n     'manual', EXISTS (SELECT 1 FROM source_projects m WHERE m.project_id = p.id AND m.method = 'manual'),\n     'sources', (SELECT COALESCE(jsonb_agg(x.j ORDER BY x.analysed DESC, x.id), '[]'::jsonb) FROM (\n        SELECT s.id, e.fields IS NOT NULL AS analysed, jsonb_build_object('id', s.id,\n               'headline', left(COALESCE(NULLIF(e.fields->>'headline', ''), NULLIF(s.title_en, ''), NULLIF(s.title, ''), s.url), 200),\n               'org', COALESCE(e.fields->'project'->>'implementing_org', ''), 'stage', COALESCE(e.fields->'project'->>'deployment_stage', '')) AS j\n        FROM source_projects sp JOIN sources s ON s.id = sp.source_id\n        LEFT JOIN LATERAL (SELECT ex.fields FROM extractions ex WHERE ex.source_id = s.id ORDER BY ex.created_at DESC, ex.id DESC LIMIT 1) e ON true\n        WHERE sp.project_id = p.id AND s.status IS DISTINCT FROM 'duplicate'\n        ORDER BY (e.fields IS NOT NULL) DESC, s.id LIMIT 4) x)\n   ) ORDER BY p.id) FROM ai_projects p WHERE p.id = ANY(g.all_ids)) AS projects\nFROM grp g JOIN ai_tools t ON t.id = g.tool_id\nWHERE cardinality(g.all_ids) > 1\nORDER BY g.tool_id, g.country\n",
+        "options": {
+          "queryReplacement": "={{ [ $('Check Settings').first().json.since ] }}"
+        }
+      },
+      "id": "d04485fe-fcd3-5079-a351-00dfd402d9eb",
+      "name": "Groups to Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        900,
+        100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ai4sgPostgres001",
+          "name": "AI4SG Postgres"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// One prompt per tool and country: the deployments the analysis started itself (NEW) next to the other deployments of\n// the same tool there. A large group (a commercial product many schools use on their own) keeps the 12 most similar.\nconst DEFAULT_DEFINITION = 'A project is one AI intervention or deployment: a tool or programme put into use by an implementer, for a purpose, ' +\n  'in a setting, with a design. Several studies, reports or news about the same deployment are ONE project. The same tool in another ' +\n  'country or state, a pilot and a later national deployment, or unrelated organisations adopting the same product are different projects.';\nconst skill = String(($('Skill to Text').first() || { json: {} }).json.data || '');\nconst dm = skill.match(/\\n## \\d+\\.\\s*One project, many sources[^\\n]*\\n([\\s\\S]*?)(?=\\n## |\\s*$)/);\nconst definition = dm ? dm[1].trim() : DEFAULT_DEFINITION;\n\nconst STOP = new Set(['the','a','an','of','for','and','in','on','to','with','by','from','at','project','programme','program','pilot',\n  'initiative','system','platform','tool','app','application','ai','artificial','intelligence','based','using','study','trial',\n  'evaluation','scheme','model','national','smart','digital','new','phase','service','services','deployment','use']);\nconst toks = (s) => new Set(String(s || '').toLowerCase().normalize('NFKD').replace(/[^\\p{L}\\p{N}]+/gu, ' ').split(' ').filter(w => w && !STOP.has(w)));\nconst overlap = (a, b) => { const A = toks(a), B = toks(b); if (!A.size || !B.size) return 0;\n  let i = 0; A.forEach(w => { if (B.has(w)) i++; }); return i / Math.min(A.size, B.size); };\nconst arr = (v) => (Array.isArray(v) ? v : []);\nconst placeNames = (p) => arr(p.places).map(x => (x && x.name) || '').filter(Boolean);\n// how close another deployment is to a NEW one: name, organisations and places\nfunction closeness(a, b) {\n  const names = (p) => [p.name, ...arr(p.aliases)].join(' ');\n  const orgs = (p) => [p.org, ...arr(p.orgs)].join(' ');\n  return overlap(names(a), names(b)) + 0.6 * overlap(orgs(a), orgs(b)) + 0.3 * overlap(placeNames(a).join(' '), placeNames(b).join(' '));\n}\nconst describe = (p, fresh) => {\n  const d = p.deployment || {};\n  const lines = [`#### ${p.code}${fresh ? ' · NEW' : ''} · ${p.name}`,\n    `Run by: ${p.org || 'not stated'}${arr(p.orgs).length ? `; organisations in its sources: ${arr(p.orgs).slice(0, 6).join('; ')}` : ''}`,\n    `Places: ${placeNames(p).slice(0, 8).join(', ') || 'not stated'}`,\n    `Stage: ${p.stage || 'not stated'}${d.place || d.phase ? `; as the organiser described it: ${[d.place, d.phase].filter(Boolean).join(', ')}` : ''}`,\n    `Summary: ${p.summary || 'none yet'}`,\n    'Sources:', ...arr(p.sources).map(s => `- S${s.id}: ${s.headline}${s.org || s.stage ? ` (${[s.org && `run by ${s.org}`, s.stage && `stage ${s.stage}`].filter(Boolean).join('; ')})` : ''}`)];\n  return lines.join('\\n');\n};\n\nconst out = [];\nfor (const it of $('Groups to Check').all()) {\n  const g = it.json;\n  if (!g.tool_id || !Array.isArray(g.projects)) continue;\n  const fresh = g.projects.filter(p => arr(g.fresh).includes(p.code));\n  const others = g.projects.filter(p => !arr(g.fresh).includes(p.code))\n    .map(p => ({ p, s: Math.max(0, ...fresh.map(f => closeness(f, p))) }))\n    .sort((a, b) => b.s - a.s || a.p.id - b.p.id).slice(0, 12).map(x => x.p);\n  if (!fresh.length || fresh.length + others.length < 2) continue;\n  const shown = [...fresh, ...others].sort((a, b) => a.id - b.id);\n  const country = shown.length ? String(g.country).replace(/\\b\\w/g, c => c.toUpperCase()) : g.country;\n  const prompt = `## Deployment check\\n` +\n    `Sources about the same deployment are shown together to the experts, so they must be under one deployment. The in-depth ` +\n    `analysis reads one source at a time; when it found no matching deployment it started a new one (marked NEW below). Check ` +\n    `each NEW deployment against the other deployments of the same tool in ${country}.\\n\\n` +\n    `### What counts as one deployment\\n${definition}\\n\\n` +\n    `### How to decide here\\n` +\n    `- Compare who runs it (and with whom), where and for whom, what the AI does, and the phase (pilot, scale-up, routine use).\\n` +\n    `- The same service reached through another channel (an app, a website, a chat account, a hotline, a government portal) is ` +\n    `the same deployment: a channel is not a setting.\\n` +\n    `- The names were written by different steps and may describe one deployment differently: judge by the facts, not the names.\\n` +\n    `- When the facts do not show that two are the same deployment, keep them apart.\\n\\n` +\n    `### Tool\\n${g.tool_code} · ${g.tool_name}${g.tool_developer ? ` (developer: ${g.tool_developer})` : ''}\\n\\n` +\n    `### Deployments of this tool in ${country}${g.projects.length > shown.length ? ` (the ${shown.length} closest of ${g.projects.length})` : ''}\\n` +\n    shown.map(p => describe(p, arr(g.fresh).includes(p.code))).join('\\n\\n') +\n    `\\n\\nReturn \"merges\": one entry for every NEW deployment that is the same deployment as another one listed: ` +\n    `{\"from\": the NEW code, \"into\": the code of the deployment it is the same as, \"reason\": one sentence with the facts that show it}. ` +\n    `Return an empty list when no NEW deployment is the same as another.`;\n  out.push({ json: { tool_code: g.tool_code, tool_name: g.tool_name, country, codes: shown.map(p => p.code), fresh: fresh.map(p => p.code),\n    manual: shown.filter(p => p.manual).map(p => p.code), prompt } });\n}\nreturn out.length ? out : [{ json: { skip: true } }];\n"
+      },
+      "id": "0bc85cd4-87b0-598b-9dcb-09196e894bb6",
+      "name": "Prepare Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has",
+              "leftValue": "={{ $json.skip === true }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "b658df93-a312-5a6d-bd97-45b09a271269",
+      "name": "Anything to Check?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "hasOutputParser": true
+      },
+      "id": "3120d681-7252-5927-a375-392ffb3a29d4",
+      "name": "Same Deployment?",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        1560,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-6-sol"
+        },
+        "options": {
+          "reasoningEffort": "medium",
+          "timeout": 600000
+        }
+      },
+      "id": "7aedae4e-b19d-5d86-9d4d-8ca05e15d4d2",
+      "name": "LLM (Sol)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "ai4sgOpenAiApi01",
+          "name": "AI4SG LLM (OpenAI-compatible)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"merges\"\n  ],\n  \"properties\": {\n    \"merges\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"from\",\n          \"into\",\n          \"reason\"\n        ],\n        \"properties\": {\n          \"from\": {\n            \"type\": \"string\"\n          },\n          \"into\": {\n            \"type\": \"string\"\n          },\n          \"reason\": {\n            \"type\": \"string\"\n          }\n        }\n      }\n    }\n  }\n}"
+      },
+      "id": "2e218fa1-8d33-55a6-807c-7be20f9810e7",
+      "name": "Check Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The model's answers count only within their own group: \"from\" must be a NEW deployment, \"into\" another deployment of the\n// group, and neither may hold a reviewer's placement. A deployment is merged once; chains end at the deployment that stays.\nconst settings = $('Check Settings').first().json;\nconst groups = $('Prepare Check').all().map(i => i.json);\nconst answers = $input.all();\nconst plan = [], skipped = [], errors = [];\nif (!(groups[0] && groups[0].skip)) {\n  answers.forEach((a, i) => {\n    const g = groups[i];\n    if (!g) return;\n    if (a.json.error) { errors.push(`${g.tool_code} ${g.country}: ${String(a.json.error.message || a.json.error).slice(0, 200)}`); return; }\n    const merges = Array.isArray((a.json.output || {}).merges) ? a.json.output.merges : [];\n    for (const m of merges) {\n      const from = String(m.from || '').trim(), into = String(m.into || '').trim(), reason = String(m.reason || '').slice(0, 500);\n      let why = '';\n      if (!g.fresh.includes(from)) why = 'from is not a NEW deployment of this group';\n      else if (!g.codes.includes(into) || from === into) why = 'into is not another deployment of this group';\n      else if (g.manual.includes(from) || g.manual.includes(into)) why = 'a reviewer placed sources there';\n      else if (plan.some(p => p.from === from)) why = 'already merged once';\n      if (why) { skipped.push({ from, into, why }); continue; }\n      plan.push({ from, into, reason, tool: `${g.tool_code} ${g.tool_name}`, country: g.country });\n    }\n  });\n}\n// A into B and B into C: A goes to C. A cycle (A into B, B into A) keeps the older deployment (lower number).\nconst num = (c) => Number(String(c).replace(/\\D/g, ''));\nconst end = (code) => { const seen = new Set(); let c = code;\n  while (true) { const p = plan.find(x => x.from === c); if (!p) return c; if (seen.has(c)) return null; seen.add(c); c = p.into; } };\nconst merges = [];\nfor (const p of plan) {\n  const into = end(p.into);\n  if (into === null) {   // a cycle: merge the newer into the older, once\n    const older = num(p.from) < num(p.into) ? p.from : p.into;\n    if (p.from !== older && !merges.some(x => x.from === p.from)) merges.push({ ...p, into: older });\n    continue;\n  }\n  if (into !== p.from) merges.push({ ...p, into });\n}\nreturn [{ json: { dry_run: settings.dry_run, since: settings.since, groups_checked: groups[0] && groups[0].skip ? 0 : groups.length, merges, skipped, errors } }];\n"
+      },
+      "id": "7aeab840-68a3-58db-a09b-585c368d1624",
+      "name": "Apply Merges",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- each merge the check found ('[]' on a dry run): the NEW deployment's sources move to the deployment it is the same as\nSELECT m.\"from\", r.code AS into, r.name, r.project_ids\nFROM jsonb_to_recordset($1::jsonb) AS m(\"from\" text, into text, reason text)\nCROSS JOIN LATERAL ai4sg_merge_deployments(m.\"from\", m.into, m.reason) r",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.dry_run ? [] : $json.merges) ] }}"
+        }
+      },
+      "id": "e5bf5fe7-b910-5160-8664-2b88f7ed3d56",
+      "name": "Merge Deployments",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2100,
+        100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ai4sgPostgres001",
+          "name": "AI4SG Postgres"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// What the check found and did (the webhook answers with this; ③ goes on to the summaries)\nconst plan = $('Apply Merges').first().json;\nconst done = $('Merge Deployments').all().map(i => i.json).filter(x => x && x.into);\nreturn [{ json: { dry_run: plan.dry_run, since: plan.since, groups_checked: plan.groups_checked,\n  merges: plan.merges.map(m => ({ ...m, done: !plan.dry_run && done.some(d => d.from === m.from) })),\n  skipped: plan.skipped, errors: plan.errors } }];\n"
+      },
+      "id": "cdde8adf-4b39-5f2d-82e1-1b9868daf639",
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "From Summaries": {
+      "main": [
+        [
+          {
+            "node": "Check Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Requested": {
+      "main": [
+        [
+          {
+            "node": "Check Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Settings": {
+      "main": [
+        [
+          {
+            "node": "Load Skill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Skill": {
+      "main": [
+        [
+          {
+            "node": "Skill to Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skill to Text": {
+      "main": [
+        [
+          {
+            "node": "Groups to Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groups to Check": {
+      "main": [
+        [
+          {
+            "node": "Prepare Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Check": {
+      "main": [
+        [
+          {
+            "node": "Anything to Check?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to Check?": {
+      "main": [
+        [
+          {
+            "node": "Same Deployment?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apply Merges",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM (Sol)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Same Deployment?",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Same Deployment?",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Same Deployment?": {
+      "main": [
+        [
+          {
+            "node": "Apply Merges",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Merges": {
+      "main": [
+        [
+          {
+            "node": "Merge Deployments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Deployments": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Singapore"
+  },
+  "tags": []
+}

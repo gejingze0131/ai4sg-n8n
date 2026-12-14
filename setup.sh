@@ -90,7 +90,7 @@ done
 # ---------- 5. credentials + workflows ----------
 # Published = always on. B and C must be published to be callable; D serves the audit page;
 # A is published so its run page has a fixed address (a run only starts when someone submits that page).
-PUBLISH_IDS="ai4sgCollScrn001 ai4sgPickExtr001 ai4sgPipeline001 ai4sgSearchAgt01 ai4sgScreen00001 ai4sgExtract0001 ai4sgProjSynth01 ai4sgProjClean01 ai4sgAuditPage01"
+PUBLISH_IDS="ai4sgCollScrn001 ai4sgPickExtr001 ai4sgPipeline001 ai4sgSearchAgt01 ai4sgScreen00001 ai4sgExtract0001 ai4sgProjSynth01 ai4sgProjClean01 ai4sgDeplCheck01 ai4sgAuditPage01"
 if [ -f .setup-done ] && [ "${1:-}" != "--reimport" ]; then
   say "Workflows already imported (run ./setup.sh --reimport to overwrite them)."
 else

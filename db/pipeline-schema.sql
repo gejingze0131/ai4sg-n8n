@@ -376,6 +376,28 @@ BEGIN
   RETURN QUERY SELECT t.code, t.name, ai4sg_remove_empty_projects(ARRAY[t.id]);
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
+-- the deployment check (③a) found that p_from, a deployment the analysis started itself, is the same deployment as p_into:
+-- its sources move there, its name becomes an alias, and it disappears. Unlike a reviewer's merge the sources are not
+-- locked (method 'merged'), and a deployment holding a reviewer's placement is left as it is (no row returned).
+CREATE OR REPLACE FUNCTION ai4sg_merge_deployments(p_from TEXT, p_into TEXT, p_reason TEXT)
+RETURNS TABLE (code TEXT, name TEXT, project_ids BIGINT[]) AS $$
+#variable_conflict use_column
+DECLARE f ai_projects%ROWTYPE; t ai_projects%ROWTYPE;
+BEGIN
+  IF p_from = p_into THEN RAISE EXCEPTION 'a project cannot be merged into itself' USING ERRCODE = '22023'; END IF;
+  SELECT * INTO f FROM ai_projects a WHERE a.code = p_from;
+  SELECT * INTO t FROM ai_projects a WHERE a.code = p_into;
+  IF f.id IS NULL OR t.id IS NULL THEN RETURN; END IF;
+  IF EXISTS (SELECT 1 FROM source_projects sp WHERE sp.project_id IN (f.id, t.id) AND sp.method = 'manual') THEN RETURN; END IF;
+  UPDATE ai_projects p SET updated_at = now(),
+         aliases = (SELECT COALESCE(jsonb_agg(DISTINCT a), '[]'::jsonb) FROM jsonb_array_elements_text(p.aliases || f.aliases || to_jsonb(ARRAY[f.name])) a WHERE lower(a) <> lower(p.name))
+  WHERE p.id = t.id;
+  UPDATE source_projects sp SET project_id = t.id, method = 'merged', created_at = now(),
+         reason = left('Same deployment as ' || p_into || ' (automatic check): ' || COALESCE(p_reason, ''), 600)
+  WHERE sp.project_id = f.id;
+  RETURN QUERY SELECT t.code, t.name, ai4sg_remove_empty_projects(ARRAY[t.id]);
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
 -- one entry point for the n8n webhook ai4sg-project
 CREATE OR REPLACE FUNCTION ai4sg_project_change(p_action TEXT, p_source BIGINT, p_from TEXT, p_target TEXT, p_actor TEXT)
 RETURNS TABLE (code TEXT, name TEXT, project_ids BIGINT[]) AS $$

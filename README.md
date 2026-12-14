@@ -16,7 +16,8 @@ skills/search/SKILL.md ──► B · Search：英文任务先查领域的固定
 skills/extraction/SKILL.md ─► C2 · Extract & Interpretation（Sol，读本地文字 + 所属部署作背景 → 提取+解读 → 核对引文）
   + skills/extraction/examples/     │
                          C3 · Project Synthesis：把同一项目的所有来源合并成一条项目记录（每个数字注明出处 S12）
-                         ③ Project Summaries：运行结束时重新汇总有变化的项目
+                         ③ Project Summaries：先复查分析时新建的部署（③a，同工具同国家的部署交给 Sol 判断，同一个就合并），
+                                              再重新汇总有变化的项目
                                   ▼
                      网站 http://localhost:3001：Dashboard 与项目地图 → 项目 → 来源；专家按来源审核
 A · Overview 负责把以上串起来：管理员在网站上发起运行（也保留本机的运行页），选领域、国家、语言、来源类型、深度解析多少条等。
@@ -236,6 +237,11 @@ cd ~/Projects/ai4sg-n8n
   各来源在哪里一致或矛盾、还缺什么。结果存在 `ai_projects.synthesis`。
 - **去重（v18）**：重复来源和重复项目都在分析之前由整理步骤处理（见上），不再有分析后的 Clean-up，审计页也不再有
   “Find duplicate projects” 按钮。每次运行结束时 ③ 只重新汇总有变化的项目。评审人手动放置过来源的项目不会被自动合并。
+- **部署复查（v21，③a Deployment Check）**：没经过整理步骤的来源（审计页单独分析、上传的原文）由 C2 逐条关联，找不到就新建部署。
+  每次分析和每次运行结束时，③ 先把这段时间里这样新建的部署，和同一工具在同一国家的其他部署（最相近的 12 个）一起交给 Sol，
+  按第 10 节判断是否同一个部署；同一服务的不同渠道（App、网站、聊天账号、热线）不算不同部署，拿不准就保持分开。确属同一个就合并：
+  来源移过去（标为 merged），旧名留作别名，项目汇总随后重写。评审人手动放置过来源的项目不动。管理员可以用 webhook
+  `ai4sg-deployment-check` 对任意时间以来（或全部）的部署做一次只报告、不合并的试运行。
 - **页面上的操作**：项目卡片里列出全部来源（S12…），点开可以看该来源自己的提取、逐条核对过的引文和本地副本；
   在来源页可以“Not this project”或“Move to P-…”；在项目页可以“Merge into P-…”。改动后相关项目会自动重新汇总（约半分钟）。
 - **通过 / 不通过**：按来源记，存进 `reviews` 表（每次决定都保留，页面显示最新一次）。v11–v17 按项目做的决定仍在 `project_reviews`，
@@ -289,7 +295,7 @@ ai4sg-n8n/
 │   └── domains/               领域模块：healthcare, public_service, agriculture, education
 ├── expert-input/              专家交付的原始 Word/Excel（含文本版），按领域分文件夹
 ├── n8n/pipeline/              工作流：A-overview（A1-collect-screen, A2-pick-extract 两个阶段）, B-search, C1-screen, C-extract-interpretation,
-│                              C3-project-synthesis, E-project-cleanup（③ Project Summaries）, D-audit-page
+│                              C3-project-synthesis, E-project-cleanup（③ Project Summaries）, E2-deployment-check（③a）, D-audit-page
 ├── n8n/audit/                 审计页模板 audit.html 与地图边界 geo.json
 ├── n8n/credentials/           凭据模板（setup.sh 填入 key 后导入）
 ├── codex-runner/              Codex 搜索 agent 的容器（Dockerfile + server.mjs）
