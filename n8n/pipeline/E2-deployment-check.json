@@ -255,7 +255,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- each merge the check found ('[]' on a dry run): the NEW deployment's sources move to the deployment it is the same as\nSELECT m.\"from\", r.code AS into, r.name, r.project_ids\nFROM jsonb_to_recordset($1::jsonb) AS m(\"from\" text, into text, reason text)\nCROSS JOIN LATERAL ai4sg_merge_deployments(m.\"from\", m.into, m.reason) r",
+        "query": "-- each merge the check found ('[]' on a dry run): the NEW deployment's sources move to the deployment it is the same as\nSELECT m.\"from\", r.code AS into_code, r.name, r.project_ids\nFROM jsonb_to_recordset($1::jsonb) AS m(\"from\" text, \"into\" text, reason text)\nCROSS JOIN LATERAL ai4sg_merge_deployments(m.\"from\", m.\"into\", m.reason) r",
         "options": {
           "queryReplacement": "={{ [ JSON.stringify($json.dry_run ? [] : $json.merges) ] }}"
         }
@@ -279,7 +279,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// What the check found and did (the webhook answers with this; ③ goes on to the summaries)\nconst plan = $('Apply Merges').first().json;\nconst done = $('Merge Deployments').all().map(i => i.json).filter(x => x && x.into);\nreturn [{ json: { dry_run: plan.dry_run, since: plan.since, groups_checked: plan.groups_checked,\n  merges: plan.merges.map(m => ({ ...m, done: !plan.dry_run && done.some(d => d.from === m.from) })),\n  skipped: plan.skipped, errors: plan.errors } }];\n"
+        "jsCode": "// What the check found and did (the webhook answers with this; ③ goes on to the summaries)\nconst plan = $('Apply Merges').first().json;\nconst done = $('Merge Deployments').all().map(i => i.json).filter(x => x && x.into_code);\nreturn [{ json: { dry_run: plan.dry_run, since: plan.since, groups_checked: plan.groups_checked,\n  merges: plan.merges.map(m => ({ ...m, done: !plan.dry_run && done.some(d => d.from === m.from) })),\n  skipped: plan.skipped, errors: plan.errors } }];\n"
       },
       "id": "cdde8adf-4b39-5f2d-82e1-1b9868daf639",
       "name": "Report",
