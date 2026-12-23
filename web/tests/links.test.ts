@@ -23,6 +23,11 @@ describe("source links", () => {
 
 describe("numbers in the search box", () => {
   it.each([["S1095", { source: 1095 }], ["s 37", { source: 37 }], ["P-00015", { project: "P-00015" }], ["p15", { project: "P-00015" }], ["T-179", { tool: "T-00179" }], ["SMA 1", null], ["1095", null], ["", null]])("%s", (q, want) => expect(parseCode(q)).toEqual(want));
+  it("follows the number of a merged project", () => {
+    const p = new Params();
+    expect(projectWhere(parseProjects({ q: "p303" }), p)).toMatch(/c\.code = COALESCE\(\(SELECT rd\.into_code FROM api\.project_redirects rd WHERE rd\.code = \$1\), \$1\)/);
+    expect(p.values).toEqual(["P-00303"]);
+  });
   it("finds the project of a source, for visitors only when it is analysed", () => {
     const p = new Params();
     expect(projectWhere(parseProjects({ q: "S1095" }), p)).toMatch(/sc\.id = \$1 AND sc\.state = 'analysed'/);

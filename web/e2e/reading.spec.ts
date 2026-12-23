@@ -47,6 +47,14 @@ test("the numbers on the cards can be searched", async ({ page, request }) => {
     const r = await (await request.get(`/api/search?q=${encodeURIComponent(q)}`)).json();
     expect(r.sources.map((x: any) => Number(x.id)), q).toContain(Number(s.id));
   }
+  // a merged project is found under its old number too
+  const old = await request.get("/projects/P-00303", { maxRedirects: 0 });
+  if (old.status() === 307) {
+    const into = old.headers().location.split("/").pop();
+    expect((await (await request.get("/api/search?q=P-00303")).json()).projects.map((x: any) => x.code)).toContain(into);
+    await page.goto("/projects?q=P-00303");
+    await expect(page.locator(`main a[href="/projects/${into}"]`)).toHaveCount(1);
+  }
   await page.goto(`/sources?q=S${s.id}`);
   await expect(page.locator(`main a[href="/sources/${s.id}"]`)).toHaveCount(1);
   await page.goto(`/projects?q=S${s.id}`);
@@ -88,6 +96,9 @@ test("an expert corrects the sectors of a source; a visitor cannot", async ({ pa
   await expect(box).toHaveCount(0);
   await expect(page.locator("main .chips").first()).toContainText("Healthcare");
   expect((await (await page.request.get(`/api/sources/${s.id}`)).json()).source.domain_tags).toEqual(["healthcare"]);
+  const own = (await (await page.request.get(`/api/sources/${s.id}`)).json()).source, seen = (await (await request.get(`/api/sources/${s.id}`)).json()).source;
+  expect(own.domains_set_by.by).toBe("Sectors");
+  expect(seen.domains_set_by).toBeUndefined();   // names are for experts
   expect((await page.request.post(`/api/sources/${s.id}/domains`, { data: { domains: ["sports"] } })).status()).toBe(400);
   await page.request.post(`/api/sources/${s.id}/domains`, { data: { domains: ["education"] } });
 });

@@ -1,6 +1,6 @@
 import { isExpert, type Viewer } from "@/auth/roles";
 import { q, q1 } from "@/db/client";
-import { likePattern, Params, parseCode, STATUS_TO_STATE, type SourceFilters } from "@/lib/filters";
+import { currentCode, likePattern, Params, parseCode, STATUS_TO_STATE, type SourceFilters } from "@/lib/filters";
 
 export const SOURCE_PAGE = 30;
 
@@ -32,7 +32,8 @@ export async function listSources(f: SourceFilters, pageSize = SOURCE_PAGE) {
   else if (f.review === "attention") w.push("jsonb_array_length(s.flags) > 0");
   const code = parseCode(f.q), num = /^\d{1,9}$/.test(f.q ?? "") ? Number(f.q) : null;
   if (code?.source) w.push(`s.id = ${p.add(code.source)}`);
-  else if (code) w.push(`${code.project ? "s.project_code" : "s.tool_code"} = ${p.add(code.project ?? code.tool)}`);
+  else if (code?.project) w.push(`s.project_code = ${currentCode(p, code.project)}`);
+  else if (code) w.push(`s.tool_code = ${p.add(code.tool)}`);
   else if (f.q) w.push(`(${num ? `s.id = ${p.add(num)} OR ` : ""}concat_ws(' ', s.headline, s.title_original, s.title_en, s.project_guess, s.project_name, s.country, s.url, s.doi) ILIKE ${p.add(likePattern(f.q))})`);
   const where = `WHERE ${w.join(" AND ")}`;
   const defaultSort = ["queued", "filtered"].includes(f.status) ? SORT.relevance : SORT.new;
@@ -66,8 +67,8 @@ export async function getSource(id: number, v: Viewer) {
   if (source.state !== "analysed" && !isExpert(v)) return null;
   const expert = isExpert(v);
   delete source.reviewer_id;
-  if (!expert) {   // who reviewed, uploaded or gave up on a source is for experts only
-    delete source.reviewer; delete source.review_comment; delete source.unobtainable;
+  if (!expert) {   // who reviewed, uploaded, gave up on or re-sorted a source is for experts only
+    delete source.reviewer; delete source.review_comment; delete source.unobtainable; delete source.domains_set_by;
     if (Array.isArray(source.files)) source.files = source.files.map(({ uploaded_by: _u, ...f }: Record<string, unknown>) => f);
   }
   const [others, project] = await Promise.all([

@@ -39,12 +39,14 @@ export async function search(text: string, v: Viewer, limit = 6) {
   const t = text.trim();
   if (t.length < 2) return { projects: [], tools: [], sources: [] };
   const code = parseCode(t), num = code?.source ?? (/^\d{1,9}$/.test(t) ? Number(t) : -1);
-  const like = likePattern(code?.project ?? code?.tool ?? t);   // "p15" finds P-00015
+  // "p15" finds P-00015; the number of a merged project finds the one it was merged into
+  const project = code?.project && ((await q1<{ c: string }>(`SELECT into_code AS c FROM api.project_redirects WHERE code = $1`, [code.project]))?.c ?? code.project);
+  const like = likePattern(project ?? code?.tool ?? t);
   const expert = isExpert(v);
   const [projects, tools, sources] = await Promise.all([
     q(`SELECT code, name, countries, stage, tool_name, analysed FROM api.project_cards c
        WHERE c.search_text ILIKE $1 ${expert ? "" : "AND c.analysed"}
-       ORDER BY (c.code ILIKE $2) DESC, (c.name ILIKE $3) DESC, c.analysed DESC, word_similarity($2, c.name) DESC LIMIT ${limit}`, [like, code?.project ?? t, `${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]),
+       ORDER BY (c.code ILIKE $2) DESC, (c.name ILIKE $3) DESC, c.analysed DESC, word_similarity($2, c.name) DESC LIMIT ${limit}`, [like, project || t, `${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]),
     q(`SELECT code, name, developer, n_projects::int FROM api.tool_cards c WHERE c.search_text ILIKE $1 ${expert ? "" : "AND c.n_analysed_projects > 0"} ORDER BY word_similarity($2, c.name) DESC, n_projects DESC LIMIT ${limit}`, [like, t]),
     q(`SELECT id, headline, title_original, country, state, source_type FROM api.source_cards s
        WHERE (s.id = $3 OR concat_ws(' ', s.headline, s.title_original, s.title_en, s.project_guess, s.doi, s.project_code) ILIKE $1) ${expert ? "" : "AND s.state = 'analysed'"}
