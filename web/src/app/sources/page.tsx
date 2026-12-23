@@ -22,8 +22,8 @@ export default async function Sources({ searchParams }: { searchParams: Promise<
         <div><h1 className="page-title">Sources</h1><p className="sub">Reports, articles and papers analysed in depth, each with its quotes checked against the text.</p></div>
         {isExpert(v) && <Link className="btn" href="/queue">Not analysed yet →</Link>}
       </div>
-      <FilterBar facets={facets} sorts={SORTS} searchPlaceholder="Search title, project, country, DOI…" fields={["domain", "q", "country", "tech", "stage", "evidence", "review", "source_type", "run", "has_outcomes", "has_cost"]} />
-      <div className="note">{fmtNum(total)} source{total === 1 ? "" : "s"}</div>
+      <FilterBar facets={facets} sorts={SORTS} searchPlaceholder="Search title, project, country, DOI, or a number such as S1095…" fields={["domain", "q", "country", "tech", "stage", "evidence", "review", "source_type", "run", "has_outcomes", "has_cost"]} />
+      <div key={total} className="note">{fmtNum(total)} source{total === 1 ? "" : "s"}</div>
       {items.length ? (
         <div className="flex flex-col gap-2">
           {items.map((r) => (

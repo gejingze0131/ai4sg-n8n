@@ -1,6 +1,6 @@
 import { isExpert, type Viewer } from "@/auth/roles";
 import { q, q1 } from "@/db/client";
-import { likePattern, Params, STATUS_TO_STATE, type SourceFilters } from "@/lib/filters";
+import { likePattern, Params, parseCode, STATUS_TO_STATE, type SourceFilters } from "@/lib/filters";
 
 export const SOURCE_PAGE = 30;
 
@@ -30,7 +30,10 @@ export async function listSources(f: SourceFilters, pageSize = SOURCE_PAGE) {
   else if (f.review === "passed") w.push("s.review_decision = 'approved'");
   else if (f.review === "failed") w.push("s.review_decision = 'rejected'");
   else if (f.review === "attention") w.push("jsonb_array_length(s.flags) > 0");
-  if (f.q) w.push(`concat_ws(' ', s.headline, s.title_original, s.title_en, s.project_guess, s.project_name, s.country, s.url, s.doi) ILIKE ${p.add(likePattern(f.q))}`);
+  const code = parseCode(f.q), num = /^\d{1,9}$/.test(f.q ?? "") ? Number(f.q) : null;
+  if (code?.source) w.push(`s.id = ${p.add(code.source)}`);
+  else if (code) w.push(`${code.project ? "s.project_code" : "s.tool_code"} = ${p.add(code.project ?? code.tool)}`);
+  else if (f.q) w.push(`(${num ? `s.id = ${p.add(num)} OR ` : ""}concat_ws(' ', s.headline, s.title_original, s.title_en, s.project_guess, s.project_name, s.country, s.url, s.doi) ILIKE ${p.add(likePattern(f.q))})`);
   const where = `WHERE ${w.join(" AND ")}`;
   const defaultSort = ["queued", "filtered"].includes(f.status) ? SORT.relevance : SORT.new;
   const order = (failed ? "CASE s.download_action WHEN 'retry' THEN 0 WHEN 'by_hand' THEN 1 WHEN 'unobtainable' THEN 2 ELSE 3 END, " : "") + (f.sort === "default" ? defaultSort : SORT[f.sort]);

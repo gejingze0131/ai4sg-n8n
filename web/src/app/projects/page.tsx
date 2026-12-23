@@ -21,7 +21,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
     <div className="flex flex-col gap-4">
       <div><h1 className="page-title">Projects</h1><p className="sub">One project is one deployment of an AI tool, with everything its sources say about it.</p></div>
       <FilterBar facets={facets} sorts={SORTS} fields={["domain", "q", "country", "tech", "stage", "evidence", "review", "source_type", "run", "has_outcomes", "has_cost", ...(isExpert(v) ? ["include_pending" as const] : [])]} />
-      <div className="note">{fmtNum(total)} project{total === 1 ? "" : "s"}</div>
+      <div key={total} className="note">{fmtNum(total)} project{total === 1 ? "" : "s"}</div>
       {items.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{items.map((p) => <ProjectCard key={p.code} p={p} />)}</div> : <Empty>Nothing matches these filters.</Empty>}
       <Pagination total={total} page={page} pageSize={pageSize} base="/projects" params={flatten(sp)} />
     </div>

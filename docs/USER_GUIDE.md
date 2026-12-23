@@ -151,6 +151,13 @@ how many of its analysed sources have been reviewed; ✓ when all passed, ✗ wh
   copy (*Mark as cannot be obtained*, with where you looked; it can be undone). Sources whose document was uploaded stay listed
   under **Uploaded by hand**, but no longer count as failed downloads. On a source that only has its abstract, *Upload a better
   copy* adds the full text the same way.
+- **Reading a source**: *Open source* goes to the original address; when that no longer opened at the last check, the page says so.
+  *Read stored copy* opens the copy the analysis read, as plain headings and paragraphs (web pages, papers in XML, Word files);
+  a PDF opens as it is. *Saved page layout* shows the saved web page itself; its scripts are switched off, so parts can be missing.
+- **Finding a number**: type S1095, P-00015 or T-00179 into any search box. The number of a merged project still leads to the
+  project it was merged into.
+- **Wrong sector?** (on a source's page): choose the sectors the source belongs to. Later automatic screens keep your choice.
+- **Relevance score**: a criterion without points says what was missing (for *Specific location*, naming only the country is not enough).
 
 **Flags**: `quote_not_found` (a quote is not in the source text), `cost_without_evidence` /
 `benefit_without_evidence` / `outcome_without_evidence` (a figure with no matching quote), `no_text_extracted` (page or PDF unreadable),

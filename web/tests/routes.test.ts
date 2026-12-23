@@ -19,7 +19,7 @@ const OWN_CHECK = new Set(["auth/[...all]", "auth/login", "auth/logout", "intern
 
 const EXPECTED: Record<string, Record<string, string>> = {
   "reviews": { POST: "expert" }, "analyse": { POST: "expert" }, "projects/move": { POST: "expert" }, "projects/detach": { POST: "expert" }, "projects/merge": { POST: "expert" },
-  "sources/[id]/files/[name]": { GET: "expert" }, "sources/[id]/upload": { POST: "expert" }, "sources/[id]/unobtainable": { POST: "expert" }, "jobs": { GET: "expert" }, "jobs/[id]": { GET: "expert" },
+  "sources/[id]/files/[name]": { GET: "expert" }, "sources/[id]/upload": { POST: "expert" }, "sources/[id]/unobtainable": { POST: "expert" }, "sources/[id]/domains": { POST: "expert" }, "jobs": { GET: "expert" }, "jobs/[id]": { GET: "expert" },
   "runs/[id]": { GET: "admin" }, "admin/runs": { POST: "admin" }, "admin/rescreen": { POST: "admin" }, "admin/organise": { POST: "admin" }, "admin/runs/[id]/forget": { GET: "admin", POST: "admin" },
   "admin/jobs/[id]/release": { POST: "admin" }, "admin/users": { GET: "admin" }, "admin/users/[id]": { PATCH: "admin" }, "admin/audit-log": { GET: "admin" },
 };

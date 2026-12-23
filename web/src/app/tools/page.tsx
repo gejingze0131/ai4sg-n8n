@@ -20,7 +20,7 @@ export default async function Tools({ searchParams }: { searchParams: Promise<Ra
         <select name="sort" defaultValue={sp.sort ?? ""} className="select" aria-label="Sort"><option value="">Most deployments first</option><option value="name">Name A–Z</option></select>
         <button className="btn">Search</button>
       </form>
-      <div className="note">{fmtNum(total)} tool{total === 1 ? "" : "s"}</div>
+      <div key={total} className="note">{fmtNum(total)} tool{total === 1 ? "" : "s"}</div>
       {items.length ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {items.map((t) => (

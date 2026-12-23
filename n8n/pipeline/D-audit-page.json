@@ -1578,6 +1578,89 @@
       },
       "onError": "continueRegularOutput",
       "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- analysed just now, but no screen ever said which sectors they belong to (an uploaded document goes straight to the analysis):\n-- C1 decides that now. A source already analysed keeps its status and only gets its sectors.\nSELECT id AS source_id FROM sources s\nWHERE id = ANY($1::bigint[]) AND domains_set_by IS NULL AND NOT COALESCE(s.screen ? 'domains', false) AND COALESCE(s.text_chars, 0) >= 300\n  AND EXISTS (SELECT 1 FROM extractions e WHERE e.source_id = s.id)\nORDER BY id",
+        "options": {
+          "queryReplacement": "={{ [ '{' + $('Check Analyse').first().json.ids.join(',') + '}' ] }}"
+        }
+      },
+      "id": "9642c987-2fee-529e-b0d5-343807457b2f",
+      "name": "Without Sectors",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        2080
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ai4sgPostgres001",
+          "name": "AI4SG Postgres"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ai4sgScreen00001"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_id": "={{ $json.source_id }}",
+            "domain": "",
+            "min_relevance": "0.6"
+          },
+          "schema": [
+            {
+              "id": "source_id",
+              "displayName": "source_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "domain",
+              "displayName": "domain",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "min_relevance",
+              "displayName": "min_relevance",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "6c1fed43-bb7a-5120-87c5-08358c160647",
+      "name": "C1 · Sectors",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2420,
+        2080
+      ],
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -1909,6 +1992,11 @@
             "node": "Projects After Analysis",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Without Sectors",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -2080,6 +2168,17 @@
           },
           {
             "node": "Resummarise Job Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Without Sectors": {
+      "main": [
+        [
+          {
+            "node": "C1 · Sectors",
             "type": "main",
             "index": 0
           }

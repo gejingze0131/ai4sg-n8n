@@ -16,6 +16,8 @@ export interface PipelineAdapter {
   forgetRun(jobId: string, runId: number, sourceIds: number[]): Promise<{ moved: number }>;
   /** a stored copy of a source (`name` = a file in its manifest, or "text") */
   readFile(sourceId: number, name: string): Promise<Response>;
+  /** the text of one stored file as headings and paragraphs, for the reading view */
+  readPage(sourceId: number, name: string): Promise<{ title: string; blocks: { k: "h2" | "h3" | "p" | "li" | "tr"; t: string }[] }>;
   /** stores a document a reviewer found by hand among the source's files and writes the source's text again */
   uploadFile(sourceId: number, data: Uint8Array, meta: UploadMeta): Promise<UploadResult>;
 }

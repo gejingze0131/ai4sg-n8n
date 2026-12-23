@@ -6,6 +6,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import { viewer } from "@/auth/session";
 import { Header } from "@/components/Header";
+import { TranslateGuard } from "@/components/TranslateGuard";
 
 export const metadata: Metadata = {
   title: { default: "AI for Social Good", template: "%s · AI for Social Good" },
@@ -17,6 +18,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body className="min-h-screen flex flex-col">
+        <TranslateGuard />
         <Header viewer={v} />
         <main className="wrap w-full flex-1 py-6">{children}</main>
         <footer className="border-t border-line mt-8">

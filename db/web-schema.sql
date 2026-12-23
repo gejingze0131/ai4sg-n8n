@@ -127,7 +127,7 @@ WHERE e.id IS NOT NULL OR s.status IS NOT NULL;
 
 -- the full record of one source
 CREATE VIEW api.source_detail AS
-SELECT c.*, e.fields, e.confidence, s.files, s.why_relevant, s.relation, s.found_via, s.found_via_url, s.collected_at,
+SELECT c.*, e.fields, e.confidence, s.files, s.link_check, s.domains_set_by, s.why_relevant, s.relation, s.found_via, s.found_via_url, s.collected_at,
        par.title AS via_title, par.url AS via_url
 FROM api.source_cards c
 JOIN sources s ON s.id = c.id
@@ -245,16 +245,20 @@ CREATE VIEW api.search_tasks AS
 SELECT id, created_at, engine, country, language, source_type, candidates, duration_s, commands, web_searches, input_tokens, cached_input_tokens, output_tokens, run_id, queries, error, domain, pipeline_run, academic
 FROM search_runs;
 
+-- old numbers of merged deployments
+CREATE OR REPLACE VIEW api.project_redirects AS SELECT code, into_code FROM project_redirects;
+
 GRANT USAGE ON SCHEMA api TO web_ro, web_rw;
 GRANT SELECT ON ALL TABLES IN SCHEMA api TO web_ro, web_rw;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA api TO web_ro, web_rw;
 -- these run with the rights of the tables owner: closed to everyone except the roles named here (and n8n, which owns them)
 REVOKE EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT), ai4sg_merge_projects(TEXT, TEXT, TEXT),
   ai4sg_project_change(TEXT, BIGINT, TEXT, TEXT, TEXT), ai4sg_remove_empty_projects(BIGINT[]), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT),
-  ai4sg_attach_files(BIGINT, JSONB, INT, TEXT), ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT), ai4sg_merge_deployments(TEXT, TEXT, TEXT) FROM PUBLIC;
+  ai4sg_attach_files(BIGINT, JSONB, INT, TEXT), ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT), ai4sg_merge_deployments(TEXT, TEXT, TEXT),
+  ai4sg_set_domains(BIGINT, TEXT[], TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ai4sg_save_review(BIGINT, TEXT, TEXT, TEXT, TEXT), ai4sg_move_source(BIGINT, TEXT, TEXT), ai4sg_detach_source(BIGINT, TEXT),
   ai4sg_merge_projects(TEXT, TEXT, TEXT), ai4sg_forget_run(BIGINT), ai4sg_forget_run_preview(BIGINT), ai4sg_attach_files(BIGINT, JSONB, INT, TEXT),
-  ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT) TO web_rw;
+  ai4sg_mark_unobtainable(BIGINT, BOOLEAN, TEXT, TEXT), ai4sg_set_domains(BIGINT, TEXT[], TEXT) TO web_rw;
 COMMIT;
 
 -- searching by name stays fast as the tables grow

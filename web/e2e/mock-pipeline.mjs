@@ -44,6 +44,7 @@ http.createServer(async (req, res) => {
     return;
   }
   if (req.method === "GET" && /^\/library\/\d+\/file\//.test(url.pathname)) { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end("<h1>Stored page</h1><script>document.title='SCRIPT RAN'</script>"); }
+  if (req.method === "GET" && /^\/library\/\d+\/read\//.test(url.pathname)) return json(res, 200, { title: "Stored page", blocks: [{ k: "h2", t: "Results" }, { k: "p", t: "The assistant answered questions in 12 districts. ".repeat(8) }, { k: "li", t: "First point" }, { k: "li", t: "Second point" }] });
   if (req.method === "GET" && /^\/library\/\d+\/text$/.test(url.pathname)) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("Stored text"); }
   if (url.pathname === "/library-archive") { calls.push({ name: "library-archive", body }); return json(res, 200, { ok: true, moved: (body.source_ids || []).length }); }
   if (url.pathname.startsWith("/v1/")) return json(res, 500, { error: { message: "mock outage" } });

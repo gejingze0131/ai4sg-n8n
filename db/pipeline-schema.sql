@@ -184,6 +184,16 @@ CREATE INDEX IF NOT EXISTS ai_projects_tool_idx ON ai_projects (tool_id);
 -- not counted); and a reviewer's finding that the document cannot be obtained at all ({by, at, note})
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS recovered_at TIMESTAMPTZ;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS unobtainable JSONB;
+-- v22: the sectors (domain_tags) an expert set by hand ({by, at, before}: a later screen leaves them alone), and whether the
+-- original address still opened when it was last checked ({problem, at}; problem is NULL when it did)
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS domains_set_by JSONB;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS link_check JSONB;
+-- where a merged deployment went: links to its old number still lead to it
+CREATE TABLE IF NOT EXISTS project_redirects (
+  code       TEXT PRIMARY KEY,
+  into_code  TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- the tool called `name` (by name or alias, ignoring case), created when unknown; NULL for an empty name
 CREATE OR REPLACE FUNCTION ai4sg_tool_for(p_name TEXT, p_developer TEXT DEFAULT NULL) RETURNS BIGINT AS $$
@@ -373,6 +383,8 @@ BEGIN
   UPDATE source_projects sp SET project_id = t.id, method = 'manual', created_at = now(),
          reason = 'Merged by a reviewer' || CASE WHEN COALESCE(p_actor, '') <> '' THEN ' (' || p_actor || ')' ELSE '' END
   WHERE sp.project_id = f.id;
+  INSERT INTO project_redirects (code, into_code) VALUES (f.code, t.code) ON CONFLICT ON CONSTRAINT project_redirects_pkey DO UPDATE SET into_code = EXCLUDED.into_code, created_at = now();
+  UPDATE project_redirects r SET into_code = t.code WHERE r.into_code = f.code;
   RETURN QUERY SELECT t.code, t.name, ai4sg_remove_empty_projects(ARRAY[t.id]);
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
@@ -395,6 +407,8 @@ BEGIN
   UPDATE source_projects sp SET project_id = t.id, method = 'merged', created_at = now(),
          reason = left('Same deployment as ' || p_into || ' (automatic check): ' || COALESCE(p_reason, ''), 600)
   WHERE sp.project_id = f.id;
+  INSERT INTO project_redirects (code, into_code) VALUES (f.code, t.code) ON CONFLICT ON CONSTRAINT project_redirects_pkey DO UPDATE SET into_code = EXCLUDED.into_code, created_at = now();
+  UPDATE project_redirects r SET into_code = t.code WHERE r.into_code = f.code;
   RETURN QUERY SELECT t.code, t.name, ai4sg_remove_empty_projects(ARRAY[t.id]);
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
@@ -446,6 +460,22 @@ BEGIN
                                                                          'note', NULLIF(btrim(COALESCE(p_note, '')), '')) END
     WHERE s.id = p_source
     RETURNING s.id, s.unobtainable;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+-- an expert corrects the sectors a source belongs to (the first one is its main sector)
+CREATE OR REPLACE FUNCTION ai4sg_set_domains(p_source BIGINT, p_tags TEXT[], p_actor TEXT)
+RETURNS TABLE (id BIGINT, domain_tags TEXT[], before TEXT[]) AS $$
+#variable_conflict use_column
+DECLARE was TEXT[];
+BEGIN
+  SELECT COALESCE(s.domain_tags, '{}') INTO was FROM sources s WHERE s.id = p_source;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source % not found', p_source USING ERRCODE = 'P0002'; END IF;
+  IF COALESCE(cardinality(p_tags), 0) = 0 OR NOT p_tags <@ ARRAY['healthcare', 'public_service', 'agriculture', 'education'] THEN
+    RAISE EXCEPTION 'choose at least one of healthcare, public_service, agriculture, education' USING ERRCODE = '22023'; END IF;
+  RETURN QUERY
+    UPDATE sources s SET domain_tags = p_tags, domains_set_by = jsonb_build_object('by', NULLIF(btrim(COALESCE(p_actor, '')), ''), 'at', now(), 'before', to_jsonb(was))
+    WHERE s.id = p_source
+    RETURNING s.id, s.domain_tags, was;
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- what taking a run out would remove (the same selection ai4sg_forget_run uses)

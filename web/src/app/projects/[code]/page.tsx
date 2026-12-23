@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { isExpert } from "@/auth/roles";
 import { viewer } from "@/auth/session";
 import { MergeForm } from "@/components/actions/ProjectActions";
 import { Fact, groupTexts, Kv, Ladder, LinkS, Quotes, Sec, STag, STags, Tagged, type Quote } from "@/components/detail/parts";
 import { LocationMap } from "@/components/detail/LocationMap";
 import { Chip, DecisionChip, DomainChips, FlagChips, ReviewChip } from "@/components/ui";
-import { getProject } from "@/lib/queries/projects";
+import { getProject, redirectOf } from "@/lib/queries/projects";
 import { AI_ROLE, DATA_SOURCE, DOMAIN_TAGS, EVIDENCE_LABEL, FLAGS, GOV_ROLE, LEVEL, LINK_METHOD, SOURCE_TYPE, STAGE, SUBJECT_DOMAIN, TECH, TIMELINE_STATUS, fmtDateTime, fmtNum, pretty } from "@/lib/vocab";
 
 const EVORDER = ["none", "anecdotal", "pilot_report", "observational", "quasi_experimental", "rct"];
@@ -17,7 +17,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ code: 
   const code = (await params).code.toUpperCase();
   const v = await viewer();
   const data = await getProject(code, v);
-  if (!data) notFound();
+  if (!data) {
+    const into = await redirectOf(code);
+    if (into) redirect(`/projects/${into}`);
+    notFound();
+  }
   const { project: P, sources, siblings, evidence } = data;
   const expert = isExpert(v);
   const sy = P.synthesis ?? {}, llm = sy.llm ?? {};

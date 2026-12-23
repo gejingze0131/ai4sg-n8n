@@ -34,6 +34,11 @@ export const n8nAdapter: PipelineAdapter = {
     const safe = name === "text" ? "text" : `file/${name.replace(/[^\w.-]/g, "")}`;
     return fetch(`${env.codexRunnerUrl}/library/${sourceId}/${safe}`, { signal: AbortSignal.timeout(60000) });
   },
+  async readPage(sourceId, name) {
+    const res = await fetch(`${env.codexRunnerUrl}/library/${sourceId}/read/${name.replace(/[^\w.-]/g, "")}`, { signal: AbortSignal.timeout(60000) });
+    if (!res.ok) throw new Error(`The stored copy could not be read (HTTP ${res.status}).`);
+    return res.json();
+  },
   async uploadFile(sourceId, data, meta) {
     let res: Response;
     try {

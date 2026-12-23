@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { openUrl } from "@/lib/links";
 import { DOMAIN_TAGS, DOWNLOAD_ACTION } from "@/lib/vocab";
 import { JobWatcher } from "./JobWatcher";
 
@@ -51,7 +52,7 @@ export function QueueTable({ rows, canAnalyse }: { rows: QueueRow[]; canAnalyse:
                 {canAnalyse && <td><input type="checkbox" aria-label={`Select S${r.id}`} disabled={sent.has(r.id) || !r.buttons.includes("analyse")} checked={sel.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>}
                 <td>
                   <Link href={`/sources/${r.id}`} className="orig">{r.headline}</Link>
-                  <div className="note">{r.tags.map((t) => DOMAIN_TAGS[t] ?? t).join(", ")} · {r.meta} · <a href={r.url} target="_blank" rel="noopener noreferrer">open ↗</a></div>
+                  <div className="note">{r.tags.map((t) => DOMAIN_TAGS[t] ?? t).join(", ")} · {r.meta} · <a href={openUrl(r.url)} target="_blank" rel="noopener noreferrer">open ↗</a></div>
                 </td>
                 <td>{r.text}</td>
                 <td className="text-ink-2 text-[14px]">{r.action && DOWNLOAD_ACTION[r.action] && <span className={`ver ${DOWNLOAD_ACTION[r.action].cls} mr-1.5`} title={DOWNLOAD_ACTION[r.action].help}>{DOWNLOAD_ACTION[r.action].label}</span>}{r.why}</td>

@@ -72,6 +72,7 @@ test.describe("anonymous visitor", () => {
     expect((await request.get("/api/sources/1/files/x.pdf")).status()).toBe(403);
     expect((await request.post("/api/sources/1/upload", { data: Buffer.from("x".repeat(400)), headers: { "X-File-Name": "x.html" } })).status()).toBe(403);
     expect((await post(request, "/api/sources/1/unobtainable", { on: true })).status()).toBe(403);
+    expect((await request.get("/sources/1/copy/1-main.html", { maxRedirects: 0 })).status()).toBe(307);
     expect((await post(request, "/api/internal/jobs/00000000-0000-0000-0000-000000000000", { status: "done" })).status()).toBe(403);
   });
 
@@ -110,7 +111,7 @@ test("an expert reviews, requests analysis and corrects projects", async ({ page
   const r = page.request;
 
   // review
-  const id = await firstId(r, "status=analysed&review=awaiting");
+  const id = await firstId(r, "status=analysed&sort=score");   // reviewed before or not: every source may have been
   await page.goto(`/sources/${id}`);
   await page.getByLabel("Comment").fill("Checked against the stored copy.");
   await page.getByRole("button", { name: "✗ Fail" }).click();
@@ -193,10 +194,10 @@ test("an expert uploads a document that could not be downloaded", async ({ page 
   await expect(page.locator(".banner", { hasText: "E2E Uploader uploaded the document" })).toBeVisible();
 
   // it stays listed with the failed downloads as "uploaded by hand", but no longer counts there
-  await page.goto("/queue?status=failed&action=uploaded");
+  await page.goto(`/queue?status=failed&action=uploaded&q=S${id}`);
   await expect(page.getByRole("link", { name: s.headline }).first()).toBeVisible();
   expect(await failedCount()).toBe(before - 1);
-  const listed = (await (await r.get("/api/sources?status=failed&action=uploaded")).json()).items.find((x: any) => Number(x.id) === Number(id));
+  const listed = (await (await r.get(`/api/sources?status=failed&action=uploaded&q=S${id}`)).json()).items.find((x: any) => Number(x.id) === Number(id));
   expect(listed.download_action).toBe("uploaded");
 
   // a source nobody can find is marked as such, and the mark can be taken back

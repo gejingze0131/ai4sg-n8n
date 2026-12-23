@@ -23,6 +23,9 @@ export async function listProjects(f: ProjectFilters, v: Viewer, pageSize = PAGE
   return { total: total?.n ?? 0, page: f.page, pageSize, items };
 }
 
+// the deployment an old number was merged into
+export const redirectOf = async (code: string) => (await q1<{ into_code: string }>(`SELECT into_code FROM api.project_redirects WHERE code = $1`, [code]))?.into_code;
+
 export async function getProject(code: string, v: Viewer) {
   const project = await q1(`SELECT * FROM api.project_detail WHERE code = $1`, [code]);
   if (!project) return null;

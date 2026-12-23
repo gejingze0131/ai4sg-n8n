@@ -19,13 +19,13 @@ export function ReviewBar({ sourceId, decision, comment, reviewer, reviewedAt }:
   };
   return (
     <div className="card sticky bottom-3 mt-6 p-3 shadow-md z-10">
-      {decision && <div className="text-[14px] text-ink-2 mb-2 flex flex-wrap items-center gap-1.5"><DecisionChip decision={decision} />{reviewer && <>by {reviewer}</>}{reviewedAt && <> · {fmtDateTime(reviewedAt)}</>}{comment && <> · “{comment}”</>}<span className="text-muted">· you can change it below</span></div>}
+      {decision && <div key={`${decision} ${reviewedAt}`} className="text-[14px] text-ink-2 mb-2 flex flex-wrap items-center gap-1.5"><DecisionChip decision={decision} />{reviewer && <>by {reviewer}</>}{reviewedAt && <> · {fmtDateTime(reviewedAt)}</>}{comment && <> · “{comment}”</>}<span className="text-muted">· you can change it below</span></div>}
       <div className="flex flex-wrap gap-2 items-center">
         <textarea className="input flex-1 min-w-[220px] h-10 min-h-10 resize-y" aria-label="Comment" placeholder="Comment on this source's extraction (optional): what is wrong or missing, what you corrected…" value={text} onChange={(e) => setText(e.target.value)} />
         <button disabled={busy} className="btn btn-pass" onClick={() => send("approved")}>✓ Pass</button>
         <button disabled={busy} className="btn btn-fail" onClick={() => send("rejected")}>✗ Fail</button>
       </div>
-      {msg && <div className="note mt-1.5" role="status">{msg}</div>}
+      {msg && <div key={msg} className="note mt-1.5" role="status">{msg}</div>}
     </div>
   );
 }

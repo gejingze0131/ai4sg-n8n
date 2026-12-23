@@ -42,7 +42,8 @@ export function Pagination({ total, page, pageSize, base, params }: { total: num
     return q ? `${base}?${q}` : base;
   };
   return (
-    <nav className="flex items-center justify-between gap-3 mt-4" aria-label="Pages">
+    // the key makes a new element for every page: a browser that translates the page does not see text that changes in place
+    <nav key={`${page}/${last}`} className="flex items-center justify-between gap-3 mt-4" aria-label="Pages">
       {page > 1 ? <Link className="btn" href={href(page - 1)}>← Previous</Link> : <span />}
       <span className="note">Page {page} of {fmtNum(last)} · {fmtNum(total)} in all</span>
       {page < last ? <Link className="btn" href={href(page + 1)}>Next →</Link> : <span />}

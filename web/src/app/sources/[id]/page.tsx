@@ -4,18 +4,21 @@ import { isExpert } from "@/auth/roles";
 import { viewer } from "@/auth/session";
 import { SourceProjectActions } from "@/components/actions/ProjectActions";
 import { ReviewBar } from "@/components/actions/ReviewBar";
+import { SectorEditor } from "@/components/actions/SectorEditor";
 import { MarkUnobtainable, RetryDownload } from "@/components/actions/DownloadActions";
 import { UploadDocument } from "@/components/actions/UploadDocument";
 import { Fact, FactCard, Kv, Ladder, Quotes, Sec, Tick, type Quote } from "@/components/detail/parts";
 import { LocationMap } from "@/components/detail/LocationMap";
 import { Chip, DecisionChip, DomainChips, FlagChips } from "@/components/ui";
+import { bestCopy, copyHref, openUrl } from "@/lib/links";
 import { getSource } from "@/lib/queries/sources";
+import { whyNoPoints } from "@/lib/score";
 import { AI_ROLE, COST_CATEGORY, DATABASE, DATA_SOURCE, DOMAIN_TAGS, EVIDENCE_LABEL, FILE_KIND, GOV_ROLE, LEVEL, RELATION, SCOPE, SOURCE_TYPE, STAGE, SUBJECT_DOMAIN, TECH, TIMELINE_STATUS, DOWNLOAD_ACTION, downloadProblem, fmtNum, langName, pretty } from "@/lib/vocab";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) { return { title: `Source S${(await params).id}` }; }
 
 const short = (u: string) => String(u).replace(/^https?:\/\//, "").slice(0, 60);
-const fileType = (name: string) => ({ pdf: "PDF", docx: "Word file", txt: "text", webarchive: "web archive", mhtml: "web page" } as Record<string, string>)[String(name).split(".").pop() ?? ""] ?? "web page";
+const fileType = (name: string) => ({ pdf: "PDF", xml: "full text", docx: "Word file", txt: "text", webarchive: "web archive", mhtml: "web page" } as Record<string, string>)[String(name).split(".").pop() ?? ""] ?? "web page";
 
 export default async function SourcePage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -49,6 +52,8 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
   const canUpload = expert && !r.extraction_id && r.state !== "duplicate";
   const act = DOWNLOAD_ACTION[r.download_action ?? ""], lc = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
   const up = files.filter((x) => x.kind === "upload" && !x.superseded).at(-1);
+  const copy = expert ? bestCopy(files) : undefined;
+  const link = r.link_check as { problem?: string | null; at?: string } | null;
   const gaveUp = r.unobtainable as { by?: string; at?: string; note?: string } | null;
   const req: string[] = im.requirements ?? [], bar: string[] = im.barriers ?? [], fac: string[] = im.facilitators ?? [];
   const anyUse = ["problem", "primary_user", "ai_role", "human_role", "channel"].some((k) => u[k]);
@@ -63,11 +68,12 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
         <DomainChips tags={r.domain_tags} />
         {[r.run_domain ? `Found by ${r.run_domain === "agriculture" || r.run_domain === "education" ? "an" : "a"} ${DOMAIN_TAGS[r.run_domain] ?? r.run_domain} run` : "", r.country, langName(lang), SOURCE_TYPE[r.source_type] ?? r.source_type, full ? STAGE[r.stage] : "", SUBJECT_DOMAIN[p.domain], r.search_engine === "codex" ? "Found by Codex agent" : r.search_engine ? "Found by single API call" : "", r.database && r.database !== "web" ? DATABASE[r.database] ?? r.database : "", r.cascaded ? "Cascade" : ""].filter(Boolean).map((x) => <Chip key={x}>{x}</Chip>)}
         <DecisionChip decision={r.review_decision} />
+        {expert && <SectorEditor key={(r.domain_tags ?? []).join()} sourceId={Number(r.id)} tags={r.domain_tags ?? []} />}
       </div>
       {r.state === "duplicate" && <div className="banner banner-warn">Duplicate: the same document as {dup ? <Link href={`/sources/${dup.id}`}>S{dup.id} · {dup.headline}</Link> : `S${r.duplicate_of}`}, so it is not analysed{pick?.group_reason ? `: ${pick.group_reason}` : ""}.</div>}
       {pick?.group_reason && r.state !== "duplicate" && r.project_code && <div className="note mt-1.5">Placed in {r.project_code} by the organiser: {pick.group_reason}</div>}
       {r.state === "extraction_failed" && <div className="banner banner-bad">The AI could not produce a structured result for this source. Open the source to review it manually.</div>}
-      {pick?.reason && <div className="banner">{pick.selected ? `Chosen for the in-depth analysis${pick.rank ? ` (#${pick.rank})` : ""}` : "Not chosen for the analysis yet"}: {pick.reason} <span className="ver ver-none">{pick.method}</span></div>}
+      {pick?.reason && (pick.selected || !r.extraction_id) && <div className="banner">{pick.selected ? `Chosen for the in-depth analysis${pick.rank ? ` (#${pick.rank})` : ""}` : "Not chosen for the analysis yet"}: {pick.reason} <span className="ver ver-none">{pick.method}</span></div>}
       {r.state === "queued" && <div className="banner banner-warn">Queued: passed the AI screen{screen?.relevance != null ? ` (relevance ${Math.round(100 * screen.relevance)}%)` : ""} and waits for the in-depth analysis{screen?.reason ? `. Screen: ${screen.reason}` : ""}. <Link href="/queue">Send it to the analysis</Link>.</div>}
       {r.state === "download_failed" && (
         <div className="banner banner-bad">
@@ -90,7 +96,12 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
       <div className="card p-3.5 mt-3">
         <div className="orig text-[17px]" lang={lang}>{r.title_original || "—"}</div>
         {r.title_en && r.title_en !== r.title_original && <div className="text-ink-2 mt-0.5">English: {r.title_en}</div>}
-        <div className="text-ink-2 mt-0.5 text-[14px]">{[r.publisher, r.published].filter(Boolean).join(" · ")}{(r.publisher || r.published) && " · "}<a href={r.url} target="_blank" rel="noopener noreferrer">Open source ↗</a></div>
+        <div className="text-ink-2 mt-0.5 text-[14px]">{[r.publisher, r.published].filter(Boolean).join(" · ")}</div>
+        <div className="flex flex-wrap gap-2 mt-2.5">
+          <a className="btn" href={openUrl(r.url)} target="_blank" rel="noopener noreferrer">Open source ↗</a>
+          {copy && <a className="btn" href={copyHref(r.id, copy.name!)} target="_blank" rel="noopener" title="The copy the analysis read, kept in our library">Read stored copy ↗</a>}
+        </div>
+        {link?.problem && openUrl(r.url) === r.url && <p className="note mt-2">The original address did not open when it was last checked{link.at ? ` (${String(link.at).slice(0, 10)})` : ""}: {lc(downloadProblem(link.problem).label)}. {copy ? "Use the stored copy." : "The analysis read a copy stored earlier."}</p>}
       </div>
       {(r.summary || (screen?.reason && !full)) && <p className="mt-3">{r.summary || `Screen: ${screen.reason}`}</p>}
       {/* one place whatever the state, so the form keeps its message when the upload changes the state */}
@@ -106,7 +117,7 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
           <Sec title="Relevance">
             {r.score == null || !rel ? <div className="fact"><div className="fact-h"><b>Relevance score</b></div><div className="na">Not scored: this result was produced before the score existed.</div></div> : (
               <Fact title="Relevance score" badge={<span className="ver ver-none">Computed by rules, not by the AI</span>}>
-                <div className="score"><div className="n">{r.score}<small> / 100</small></div><ul className="crit">{(rel.criteria ?? []).map((x: any, i: number) => <li key={i}><span className={x.met ? "y" : "x"}>{x.met ? "✓" : "✗"}</span><span>{x.label}</span><span className={x.met ? "" : "x"}>{x.points}</span></li>)}</ul></div>
+                <div className="score"><div className="n">{r.score}<small> / 100</small></div><ul className="crit">{(rel.criteria ?? []).map((x: any, i: number) => <li key={i}><span className={x.met ? "y" : "x"}>{x.met ? "✓" : "✗"}</span><span>{x.label}{!x.met && whyNoPoints(x.key, f) && <span className="text-muted font-normal"> — {whyNoPoints(x.key, f)}</span>}</span><span className={x.met ? "" : "x"}>{x.points}</span></li>)}</ul></div>
                 <div className="note mt-1.5">Five criteria, 20 points each. A criterion counts only when its fields are filled and at least one of its quotes is found word for word in the source. Quotes found in the source: {rel.quotes_found ?? "—"} of {rel.quotes_total ?? "—"}.</div>
               </Fact>
             )}
@@ -227,7 +238,7 @@ export default async function SourcePage({ params }: { params: Promise<{ id: str
                 <div className="tbl-wrap"><table className="qt"><thead><tr><th>File</th><th>Copy</th><th>Original</th></tr></thead>
                   <tbody>
                     {got.map((x, i) => <tr key={i}><td>{FILE_KIND[x.kind] ?? x.kind}{x.kind === "upload" && x.part === "extra" && " (appendix or related report)"}{x.note && <span className="text-muted ml-1">{x.note}</span>}{x.superseded && <span className="ver ver-none ml-1">replaced by a later upload, not read</span>}</td>
-                      <td>{expert ? <a href={`/api/sources/${r.id}/files/${encodeURIComponent(x.name)}`} target="_blank" rel="noopener">Local copy ↗</a> : <span className="note">Experts only</span>} <span className="text-muted">{fileType(x.name)}, {fmtNum(Math.max(1, Math.round((x.bytes ?? 0) / 1024)))} KB</span></td>
+                      <td>{expert ? <a href={copyHref(r.id, x.name)} target="_blank" rel="noopener">Local copy ↗</a> : <span className="note">Experts only</span>} <span className="text-muted">{fileType(x.name)}, {fmtNum(Math.max(1, Math.round((x.bytes ?? 0) / 1024)))} KB</span></td>
                       <td>{x.kind === "upload" ? <span className="text-[14px]">{x.original_name}{expert && x.uploaded_by && <span className="text-muted"> · by {x.uploaded_by}</span>}{x.uploaded_at && <span className="text-muted"> · {String(x.uploaded_at).slice(0, 10)}</span>}</span> : <a href={x.url} target="_blank" rel="noopener noreferrer">{short(x.url)}</a>}</td></tr>)}
                     {other.map((x, i) => <tr key={i}><td>{FILE_KIND[x.kind] ?? x.kind}</td><td><span className="ver ver-none">{x.skipped || x.error || "not downloaded"}</span></td><td><a href={x.url} target="_blank" rel="noopener noreferrer">{short(x.url)}</a></td></tr>)}
                   </tbody></table></div>

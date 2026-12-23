@@ -53,15 +53,15 @@ export default async function Queue({ searchParams }: { searchParams: Promise<Ra
   const totalOpen = ORDER.filter((k) => k !== "judged_out").reduce((n, k) => n + (counts[k] ?? 0), 0);
   return (
     <div className="flex flex-col gap-3.5">
-      <div><h1 className="page-title">Not analysed yet <span className="font-normal text-muted text-[18px]">· {totalOpen} sources</span></h1><p className="sub">Every source found is kept. Open one to read it, and send the ones worth it to the analysis.</p></div>
+      <div><h1 className="page-title">Not analysed yet <span key={totalOpen} className="font-normal text-muted text-[18px]">· {totalOpen} sources</span></h1><p className="sub">Every source found is kept. Open one to read it, and send the ones worth it to the analysis.</p></div>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Domain">
         <Link href={link({ domain: undefined })} className={`tab ${!f.domain ? "tab-on" : ""}`}>All domains</Link>
         {DOMAIN_ORDER.map((d) => <Link key={d} href={link({ domain: d })} className={`tab inline-flex items-center gap-1.5 ${f.domain === d ? "tab-on" : ""}`}><span aria-hidden className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: DOMAIN_COLOR[d] }} />{DOMAIN_TAGS[d]}</Link>)}
       </div>
       <div className="flex flex-wrap gap-1.5" role="tablist">
-        {ORDER.map((k) => <Link key={k} role="tab" aria-selected={k === state} href={link({ status: SOURCE_STATES[k].api, action: undefined })} className={`tab ${k === state ? "tab-on" : ""}`}>{SOURCE_STATES[k].label} ({counts[k] ?? 0})</Link>)}
+        {ORDER.map((k) => <Link key={k} role="tab" aria-selected={k === state} href={link({ status: SOURCE_STATES[k].api, action: undefined })} className={`tab ${k === state ? "tab-on" : ""}`}><span key={counts[k] ?? 0}>{SOURCE_STATES[k].label} ({counts[k] ?? 0})</span></Link>)}
       </div>
-      <p className="note">{SOURCE_STATES[state].help}</p>
+      <p key={state} className="note">{SOURCE_STATES[state].help}</p>
       {state === "download_failed" && (
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="What to do">

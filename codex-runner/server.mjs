@@ -7,6 +7,7 @@
 //   POST /library/<id>/upload   a document a reviewer found by hand and uploaded on the website (raw body); it joins the
 //                           source's files, and the source's text is written again with it first.
 //   GET  /library/<id>/text | /manifest | /file/<name>     what the extraction step and the audit page read.
+//   GET  /library/<id>/read/<name>   one stored file as headings and paragraphs (JSON), for the website's reading view.
 // Every search keeps its own folder under /runs (./codex-runs on the host): the Search Skill as AGENTS.md, the task,
 // the academic hits, Codex's full event log, its notes and downloads, and the final answer.
 import http from 'node:http';
@@ -407,6 +408,7 @@ async function fetchCapped(url) {
 function toText(cmd, args) {
   return new Promise((resolve) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    p.stdout.setEncoding('utf8');   // a Thai or Bengali character can be split between two chunks
     let out = ''; p.stdout.on('data', d => { out += d; }); p.on('close', () => resolve(out)); p.on('error', () => resolve(''));
   });
 }
@@ -581,7 +583,7 @@ http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/health')
     return send(res, 200, { ok: true, running: codexQ.running, waiting: codexQ.waiting, collecting: collectQ.running, model: MODEL, max_parallel: MAX_PARALLEL });
 
-  const lib = url.pathname.match(/^\/library\/(\d+)\/(text|manifest|file\/([\w.-]+))$/);
+  const lib = url.pathname.match(/^\/library\/(\d+)\/(text|manifest|(?:file|read)\/([\w.-]+))$/);
   if (req.method === 'GET' && lib) {
     const [, id, what, name] = lib;
     const file = what === 'text' ? 'text.txt' : what === 'manifest' ? 'manifest.json' : name;
@@ -591,6 +593,12 @@ http.createServer(async (req, res) => {
         if (!m.files.some(f => f.name === name)) return send(res, 404, { ok: false, error: 'not in this source\'s files' });
       }
       const p = path.join(LIBRARY, id, file); await stat(p);
+      if (what.startsWith('read/')) {
+        const page = await toText(PYTHON, [path.join(TOOLS, 'readable.py'), p]);
+        try { JSON.parse(page); } catch { return send(res, 422, { ok: false, error: 'this file has no reading view' }); }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(page);
+      }
       const ext = file.split('.').pop();
       res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
                            ...(name ? { 'Content-Disposition': `inline; filename="source-${id}-${name}"` } : {}) });
